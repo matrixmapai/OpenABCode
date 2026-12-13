@@ -187,7 +187,7 @@ When Route is on, the footer shows the configured execution models:
 Route · gpt-5.5 · gemini-3.5-flash · claude-opus-4-8
 ```
 
-These are the available Route choices, not the latest classification result. Every completed classification is persisted in the session JSONL as an `openabcode-routing` entry with the routing method (heuristic, sticky, or classifier), matched signals, selected family, execution model, previous model, and timestamp. Manually switching to a different family right after an auto-routed turn is recorded as an `openabcode-routing-feedback` entry, and Route resumes from that family when re-enabled.
+These are the available Route choices, not the latest classification result. Every completed classification is persisted in the session JSONL as an `openabcode-routing` entry with the routing method (sticky or classifier), the heuristic signals that triggered a re-classification, selected family, execution model, previous model, and timestamp. Manually switching to a different family right after an auto-routed turn is recorded as an `openabcode-routing-feedback` entry, and Route resumes from that family when re-enabled.
 
 Route can use direct providers, OpenRouter, or the OpenABCode Gateway. For example, `openabcode/gemini-3.1-flash-lite` is registered locally under the `openabcode` provider and routed by the gateway to Google's upstream provider.
 

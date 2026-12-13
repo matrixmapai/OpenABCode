@@ -68,7 +68,7 @@ Route requires one classifier model and at least two authenticated execution fam
 1. Run `/login` and configure the providers you want to use.
 2. Run `/route` to open the unified Route configuration dashboard (or run `/route on` directly):
    - **Smart defaults**: Any unconfigured family slot (**Claude**, **ChatGPT**, **Gemini**) or **Classifier model** is automatically pre-filled with a recommended authenticated model when available.
-   - **Strategy**: Select **Hybrid** (default) for heuristics and sticky reuse before classification, or **Classifier only** to call the classifier for every new task.
+   - **Strategy**: Select **Hybrid** (default) to classify once and reuse the choice until the task appears to change, or **Classifier only** to call the classifier for every new task.
    - **Per-family customization**: Select any family slot in `/route` to open a model selector filtered specifically to that family, or select **Classifier model** to customize the task classifier.
    - **Guided setup & activation**: Select `on` (or run `/route on`). If any required slot still needs a selection, OpenABCode walks through the remaining choices before enabling Route.
 
@@ -78,11 +78,13 @@ Selecting `off` in `/route` opens the fixed-model flow (or `/route off` locks th
 
 ### Per-Prompt Routing
 
-The default `hybrid` strategy picks a family through a three-stage pipeline:
+In the default `hybrid` strategy only the classifier model picks a family; its choice is then reused to avoid a classifier request on every prompt:
 
-1. **Heuristic** (zero-cost): keywords in the prompt, file extensions, and project marker files (collected once per session from the project root and first-level subdirectories). Multiple agreeing signals give high confidence and decide immediately.
-2. **Sticky**: without a high-confidence signal, the previous choice is reused.
-3. **Classifier**: the configured classifier model is called on the first routed turn, after two consecutive low-confidence signals against the sticky choice, or after ten unvalidated sticky turns.
+1. **Classifier**: the configured classifier model is called on the first routed turn and whenever a re-classification is triggered.
+2. **Sticky**: otherwise the previous choice is reused.
+3. **Heuristic trigger** (zero-cost): keywords in the prompt and project marker files or file extensions (collected once per session from the project root and first-level subdirectories) are scored against the sticky choice. They never select a family themselves. Multiple agreeing signals for a different family trigger re-classification immediately; a single signal triggers it after two consecutive prompts. Ten unvalidated sticky turns also trigger re-classification.
+
+Because project files do not change during a session, a project whose marker files keep pointing at a different family than the classifier's choice is re-classified on every prompt.
 
 The `classifier-only` strategy skips heuristic scoring and sticky reuse entirely and calls the configured classifier for every non-empty new prompt. It still supplies project file names and recent user messages as classification context. This adds a classifier request's latency and cost to every new task; repeated or similar prompts are not cached.
 
@@ -111,7 +113,7 @@ When Route is on, the footer shows the configured execution models:
 Route · gpt-5.5 · gemini-3.5-flash · claude-haiku-4.8
 ```
 
-These are the available Route choices, not the result of the latest classification. Every completed classification is persisted in the session JSONL as an `openabcode-routing` custom entry, including the configured strategy (`hybrid` or `classifier-only`), routing method (`heuristic`, `sticky`, or `classifier`), matched signals, classifier model (when used), selected family, execution model, previous model, and timestamp. Manually switching to a different family right after an auto-routed turn is recorded as an `openabcode-routing-feedback` entry, and hybrid Route resumes from that family when re-enabled. Classifier-only always makes a fresh classification.
+These are the available Route choices, not the result of the latest classification. Every completed classification is persisted in the session JSONL as an `openabcode-routing` custom entry, including the configured strategy (`hybrid` or `classifier-only`), routing method (`sticky` or `classifier`; sessions written by older versions may also contain `heuristic`), the heuristic signals that triggered a re-classification, classifier model (when used), selected family, execution model, previous model, and timestamp. Manually switching to a different family right after an auto-routed turn is recorded as an `openabcode-routing-feedback` entry, and hybrid Route resumes from that family when re-enabled. Classifier-only always makes a fresh classification.
 
 To inspect recent routing decisions:
 

@@ -146,7 +146,7 @@ describe("AgentSession model and extension characterization", () => {
 		expect(harness.getPendingResponseCount()).toBe(0);
 	});
 
-	it("routes with the heuristic fast path and re-routes on a conflicting high-confidence signal", async () => {
+	it("never routes on heuristics alone: a conflicting high-confidence signal asks the classifier", async () => {
 		const harness = await createHarness({ models: [{ id: "classifier", name: "Classifier" }] });
 		harnesses.push(harness);
 		const classifier = harness.getModel("classifier")!;
@@ -177,11 +177,12 @@ describe("AgentSession model and extension characterization", () => {
 		}
 		harness.settingsManager.setRouterClassifierModel(classifier.provider, classifier.id);
 		harness.session.setRouteMode("auto");
-		// No classifier responses queued: every turn must resolve without an LLM call.
 
 		const maybeRoute = (
 			harness.session as unknown as { _maybeRouteModel(text: string): Promise<void> }
 		)._maybeRouteModel.bind(harness.session);
+		// The first routed turn is always classified, even with strong heuristic signals.
+		harness.setResponses([fauxAssistantMessage("google")]);
 		await maybeRoute("add a Flutter screen to the Android app");
 		expect(harness.session.model?.id).toBe("gemini-route");
 
@@ -193,15 +194,19 @@ describe("AgentSession model and extension characterization", () => {
 		await maybeRoute("refactor the architecture of that screen");
 		expect(harness.session.model?.id).toBe("gemini-route");
 
-		// Conflicting high-confidence heuristic (non-default provider) re-routes.
+		// A conflicting high-confidence heuristic only triggers the classifier,
+		// whose answer wins even when it disagrees with the heuristic.
+		harness.setResponses([fauxAssistantMessage("google")]);
 		await maybeRoute("write unit tests and wire up the ci/cd pipeline");
-		expect(harness.session.model?.id).toBe("gpt-route");
+		expect(harness.session.model?.id).toBe("gemini-route");
 
-		const methods = harness.sessionManager
+		const routed = harness.sessionManager
 			.getEntries()
 			.filter((entry): entry is CustomEntry => entry.type === "custom" && entry.customType === "openabcode-routing")
-			.map((entry) => (entry.data as { method?: string }).method);
-		expect(methods).toEqual(["heuristic", "sticky", "sticky", "heuristic"]);
+			.map((entry) => entry.data as { method?: string; matchedSignals?: string[] });
+		expect(routed.map((decision) => decision.method)).toEqual(["classifier", "sticky", "sticky", "classifier"]);
+		expect(routed[0]?.matchedSignals).toBeUndefined();
+		expect(routed[3]?.matchedSignals).toEqual(["keyword:ci/cd", "keyword:pipeline", "keyword:unit test"]);
 		expect(harness.getPendingResponseCount()).toBe(0);
 	});
 
@@ -241,6 +246,7 @@ describe("AgentSession model and extension characterization", () => {
 			harness.session as unknown as { _maybeRouteModel(text: string): Promise<void> }
 		)._maybeRouteModel.bind(harness.session);
 
+		harness.setResponses([fauxAssistantMessage("google")]);
 		await maybeRoute("add a Flutter screen to the Android app");
 		expect(harness.session.model?.id).toBe("gemini-route");
 
@@ -257,7 +263,7 @@ describe("AgentSession model and extension characterization", () => {
 			.getEntries()
 			.filter((entry): entry is CustomEntry => entry.type === "custom" && entry.customType === "openabcode-routing")
 			.map((entry) => (entry.data as { method?: string }).method);
-		expect(methods).toEqual(["heuristic", "sticky", "classifier"]);
+		expect(methods).toEqual(["classifier", "sticky", "classifier"]);
 		expect(harness.getPendingResponseCount()).toBe(0);
 	});
 
@@ -297,6 +303,7 @@ describe("AgentSession model and extension characterization", () => {
 			harness.session as unknown as { _maybeRouteModel(text: string): Promise<void> }
 		)._maybeRouteModel.bind(harness.session);
 
+		harness.setResponses([fauxAssistantMessage("google")]);
 		await maybeRoute("add a Flutter screen to the Android app");
 		// Ten signal-free turns ride the sticky choice.
 		for (let turn = 0; turn < 10; turn++) {
@@ -313,7 +320,7 @@ describe("AgentSession model and extension characterization", () => {
 			.getEntries()
 			.filter((entry): entry is CustomEntry => entry.type === "custom" && entry.customType === "openabcode-routing")
 			.map((entry) => (entry.data as { method?: string }).method);
-		expect(methods).toEqual(["heuristic", ...Array(10).fill("sticky"), "classifier"]);
+		expect(methods).toEqual(["classifier", ...Array(10).fill("sticky"), "classifier"]);
 		// Revalidation confirming the same choice must not emit a model change.
 		expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "model_change")).toHaveLength(1);
 		expect(harness.getPendingResponseCount()).toBe(0);
@@ -355,6 +362,7 @@ describe("AgentSession model and extension characterization", () => {
 			harness.session as unknown as { _maybeRouteModel(text: string): Promise<void> }
 		)._maybeRouteModel.bind(harness.session);
 
+		harness.setResponses([fauxAssistantMessage("google")]);
 		await maybeRoute("add a Flutter screen to the Android app");
 		expect(harness.session.model?.id).toBe("gemini-route");
 
@@ -384,7 +392,7 @@ describe("AgentSession model and extension characterization", () => {
 			.getEntries()
 			.filter((entry): entry is CustomEntry => entry.type === "custom" && entry.customType === "openabcode-routing")
 			.map((entry) => (entry.data as { method?: string }).method);
-		expect(methods).toEqual(["heuristic", "sticky"]);
+		expect(methods).toEqual(["classifier", "sticky"]);
 		expect(harness.getPendingResponseCount()).toBe(0);
 	});
 
@@ -479,6 +487,7 @@ describe("AgentSession model and extension characterization", () => {
 			harness.session as unknown as { _maybeRouteModel(text: string): Promise<void> }
 		)._maybeRouteModel.bind(harness.session);
 
+		harness.setResponses([fauxAssistantMessage("google")]);
 		await maybeRoute("add a Flutter screen to the Android app");
 		expect(harness.session.model?.id).toBe("gemini-route");
 

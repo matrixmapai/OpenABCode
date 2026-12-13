@@ -290,7 +290,7 @@ function estimateMessagesTokens(messages: AgentMessage[]): number {
 /** Standard thinking levels */
 const THINKING_LEVELS: ThinkingLevel[] = ["off", "minimal", "low", "medium", "high"];
 
-/** Consecutive low-confidence dissents that trigger a routing re-classification. */
+/** Consecutive low-confidence heuristic dissents that trigger a routing re-classification. */
 const ROUTE_DISSENT_RECLASSIFY_AFTER = 2;
 /** Sticky turns after which the routing choice is revalidated by the classifier. */
 const ROUTE_STICKY_REVALIDATE_AFTER = 10;
@@ -395,8 +395,8 @@ export class AgentSession {
 	/** Prevent an in-flight decision from restoring state cleared by a strategy change. */
 	private _routeStrategyRevision = 0;
 
-	// Sticky routing: last provider choice, reused until a conflicting
-	// high-confidence heuristic signal or a manual model switch invalidates it.
+	// Sticky routing: last provider choice, reused until the classifier
+	// re-decides or a manual model switch invalidates it.
 	private _lastRouteChoice?: ProviderChoice;
 	/** Turns served by sticky reuse since the last classification. */
 	private _stickyStreak = 0;
@@ -1788,11 +1788,13 @@ export class AgentSession {
 
 	/**
 	 * OpenABCode task router: pick the best provider for the prompt before the
-	 * provider turn via a three-stage pipeline:
-	 * 1. zero-cost heuristic (keywords, file extensions, project markers)
-	 * 2. sticky reuse of the previous choice
-	 * 3. LLM classifier (first routed turn, accumulated dissents, or stale sticky)
-	 * The classifier-only strategy skips stages 1 and 2 on every routed prompt.
+	 * provider turn. Only the LLM classifier ever picks a family:
+	 * 1. sticky reuse of the previous classifier choice
+	 * 2. LLM classifier on the first routed turn, when the zero-cost heuristic
+	 *    (keywords, file extensions, project markers) disagrees with the sticky
+	 *    choice, or when the sticky choice is stale
+	 * The heuristic never decides on its own; it only triggers re-classification.
+	 * The classifier-only strategy classifies every routed prompt.
 	 * Routing degrades to the configured families and is skipped when fewer than
 	 * two are available or no authenticated classifier model is configured.
 	 * The switch is per-turn: it does not persist a new default model.
@@ -1844,33 +1846,30 @@ export class AgentSession {
 					? this._lastRouteChoice
 					: undefined;
 
-			if (heuristic?.confidence === "high") {
-				choice = heuristic.choice;
-				method = "heuristic";
-				matchedSignals = heuristic.matched;
-				this._resetRouteStreaks();
+			// Heuristics never pick the family. They only flag that this prompt may
+			// have moved away from the sticky choice so the classifier re-decides:
+			// immediately on a high-confidence dissent, or after consecutive
+			// low-confidence dissents.
+			const dissent = heuristic && stickyChoice && heuristic.choice !== stickyChoice ? heuristic : undefined;
+			if (dissent && dissent.choice === this._dissentChoice) {
+				this._dissentStreak++;
 			} else {
-				// Track consecutive low-confidence dissents against the sticky choice.
-				const dissent =
-					heuristic && stickyChoice && heuristic.choice !== stickyChoice ? heuristic.choice : undefined;
-				if (dissent && dissent === this._dissentChoice) {
-					this._dissentStreak++;
-				} else {
-					this._dissentChoice = dissent;
-					this._dissentStreak = dissent ? 1 : 0;
-				}
+				this._dissentChoice = dissent?.choice;
+				this._dissentStreak = dissent ? 1 : 0;
+			}
+			const dissentTriggered =
+				dissent !== undefined &&
+				(dissent.confidence === "high" || this._dissentStreak >= ROUTE_DISSENT_RECLASSIFY_AFTER);
 
-				// Reclassify when sticky is missing/stale, dissents accumulate, or the
-				// choice has gone unvalidated for too many turns.
-				const reclassify =
-					!stickyChoice ||
-					this._dissentStreak >= ROUTE_DISSENT_RECLASSIFY_AFTER ||
-					this._stickyStreak >= ROUTE_STICKY_REVALIDATE_AFTER;
-				if (!reclassify) {
-					choice = stickyChoice;
-					method = "sticky";
-					this._stickyStreak++;
-				}
+			// Reclassify when sticky is missing/stale, the heuristic dissents, or the
+			// choice has gone unvalidated for too many turns.
+			const reclassify = !stickyChoice || dissentTriggered || this._stickyStreak >= ROUTE_STICKY_REVALIDATE_AFTER;
+			if (reclassify) {
+				if (dissentTriggered) matchedSignals = dissent.matched;
+			} else {
+				choice = stickyChoice;
+				method = "sticky";
+				this._stickyStreak++;
 			}
 		}
 

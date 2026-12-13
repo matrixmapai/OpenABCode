@@ -182,18 +182,39 @@ describe("AgentSession Route strategies", () => {
 		});
 	});
 
-	it("retains the existing heuristic and sticky pipeline by default", async () => {
+	it("classifies the first task and reuses that choice by default", async () => {
 		const harness = await createRouteHarness();
+		harness.setResponses([fauxAssistantMessage("google")]);
 		await routeTask(harness, "Flutter Android screen");
 		await routeTask(harness, "continue with this task");
 		expect(harness.session.routeStrategy).toBe("hybrid");
-		expect(harness.faux.state.callCount).toBe(0);
-		expect(decisions(harness).map((decision) => decision.method)).toEqual(["heuristic", "sticky"]);
+		expect(harness.session.model?.provider).toBe("google");
+		expect(harness.faux.state.callCount).toBe(1);
+		expect(decisions(harness).map((decision) => decision.method)).toEqual(["classifier", "sticky"]);
 		expect(decisions(harness).every((decision) => decision.strategy === "hybrid")).toBe(true);
+	});
+
+	it("does not let project marker files pick a family without the classifier", async () => {
+		const harness = await createRouteHarness();
+		for (const name of ["requirements.txt", "Dockerfile", "docker-compose.yml"]) {
+			writeFileSync(join(harness.tempDir, name), "");
+		}
+		harness.setResponses([fauxAssistantMessage("anthropic"), fauxAssistantMessage("anthropic")]);
+		// Markers alone score openai with high confidence; the classifier still decides.
+		await routeTask(harness, "fix the login bug");
+		expect(harness.session.model?.provider).toBe("anthropic");
+		// The standing disagreement re-asks the classifier instead of overriding it.
+		await routeTask(harness, "fix the login bug");
+		expect(harness.session.model?.provider).toBe("anthropic");
+		expect(harness.faux.state.callCount).toBe(2);
+		expect(decisions(harness).map((decision) => decision.method)).toEqual(["classifier", "classifier"]);
+		expect(decisions(harness)[0]?.matchedSignals).toBeUndefined();
+		expect(decisions(harness)[1]?.matchedSignals).toEqual(["project:docker-compose.yml", "project:dockerfile"]);
 	});
 
 	it("clears sticky state when switching strategies and does not warm it in classifier-only", async () => {
 		const harness = await createRouteHarness();
+		harness.setResponses([fauxAssistantMessage("google")]);
 		await routeTask(harness, "Flutter Android screen");
 		await routeTask(harness, "optimize the algorithm");
 		harness.session.setRouteStrategy("classifier-only");
@@ -203,17 +224,19 @@ describe("AgentSession Route strategies", () => {
 		await routeTask(harness, "continue with this task");
 		expect(harness.session.model?.provider).toBe("openai");
 		expect(decisions(harness).map((decision) => decision.method)).toEqual([
-			"heuristic",
+			"classifier",
 			"sticky",
 			"classifier",
 			"classifier",
 		]);
-		expect(harness.faux.state.callCount).toBe(2);
+		expect(harness.faux.state.callCount).toBe(3);
 	});
 
 	it("notices settings overrides before the next task and clears stale veto state", async () => {
 		const harness = await createRouteHarness();
+		harness.setResponses([fauxAssistantMessage("google")]);
 		await routeTask(harness, "Flutter Android screen");
+		expect(harness.session.model?.provider).toBe("google");
 		const model = harness.session.modelRegistry.find("anthropic", "anthropic-execution")!;
 		await harness.session.setFixedModelAndDisableRouter(model);
 		harness.settingsManager.applyOverrides({ router: { strategy: "classifier-only" } });
