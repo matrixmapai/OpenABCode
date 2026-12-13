@@ -17,6 +17,7 @@ import {
 	type OAuthProviderId,
 	type OAuthSelectPrompt,
 } from "@openabcode/ai/compat";
+import { OPENABCODE_PROVIDER_ID } from "@openabcode/ai/providers/openabcode";
 import type {
 	AutocompleteItem,
 	AutocompleteProvider,
@@ -96,6 +97,12 @@ import {
 	suggestRouteClassifierModel,
 	suggestRouteFamilyModel,
 } from "../../core/router.ts";
+import {
+	getRoutingDataDisabledReason,
+	ROUTING_DATA_DESCRIPTION,
+	ROUTING_DATA_POLICY_URL,
+	type RoutingDataDisabledReason,
+} from "../../core/routing-data.ts";
 import { formatMissingSessionCwdPrompt, MissingSessionCwdError } from "../../core/session-cwd.ts";
 import { type SessionEntry, SessionManager, sessionEntryToContextMessages } from "../../core/session-manager.ts";
 import { BUILTIN_SLASH_COMMANDS } from "../../core/slash-commands.ts";
@@ -683,6 +690,23 @@ export class InteractiveMode {
 			};
 		}
 
+		const privacyCommand = slashCommands.find((command) => command.name === "privacy");
+		if (privacyCommand) {
+			privacyCommand.getArgumentCompletions = (prefix: string): AutocompleteItem[] | null => {
+				const items = [
+					{ value: "on", description: "Share routing data to help improve Route" },
+					{ value: "off", description: "Stop sharing routing data" },
+					{ value: "status", description: "Show whether routing data is shared" },
+				];
+				return createFuzzyAutocompleteItems(
+					items,
+					prefix,
+					(item) => item.value,
+					(item) => ({ ...item, label: item.value }),
+				);
+			};
+		}
+
 		const loginCommand = slashCommands.find((command) => command.name === "login");
 		if (loginCommand) {
 			loginCommand.getArgumentCompletions = (prefix: string): AutocompleteItem[] | null => {
@@ -981,6 +1005,8 @@ export class InteractiveMode {
 		}
 
 		void this.maybeWarnAboutAnthropicSubscriptionAuth();
+		// Before any prompt is routed: nothing is shared until this notice has been shown.
+		this.maybeShowRoutingDataNotice();
 
 		// Process initial messages
 		if (initialMessage) {
@@ -2776,6 +2802,12 @@ export class InteractiveMode {
 				const searchTerm = text.startsWith("/model ") ? text.slice(7).trim() : undefined;
 				this.editor.setText("");
 				await this.handleModelCommand(searchTerm);
+				return;
+			}
+			if (text === "/privacy" || text.startsWith("/privacy ")) {
+				const arg = text.startsWith("/privacy ") ? text.slice(9).trim() : undefined;
+				this.editor.setText("");
+				this.handlePrivacyCommand(arg);
 				return;
 			}
 			if (text === "/route" || text.startsWith("/route ")) {
@@ -6287,9 +6319,132 @@ export class InteractiveMode {
 				`Route is degraded, missing: ${resolved.missingSlots.map((slot) => ROUTE_MODEL_LABELS[slot]).join(", ")}. Configure via /route.`,
 			);
 			this.showStatus("Route on (degraded)");
+		} else {
+			this.showStatus("Route on");
+		}
+		this.maybeShowRoutingDataNotice();
+	}
+
+	/** Whether Route sends anything through the OpenABCode Gateway (the only case routing data is shared). */
+	private routeUsesGateway(): boolean {
+		const references = [
+			this.settingsManager.getRouterClassifierModel(),
+			...Object.values(this.settingsManager.getRouterModels()),
+		];
+		return references.some((reference) => reference?.startsWith(`${OPENABCODE_PROVIDER_ID}/`));
+	}
+
+	/** Tell the user what routing data is shared and how to turn it off, and record that they were told. */
+	private showRoutingDataNotice(): void {
+		this.chatContainer.addChild(new Spacer(1));
+		this.chatContainer.addChild(new Text(theme.bold(theme.fg("accent", "Routing data sharing is on")), 1, 0));
+		this.chatContainer.addChild(
+			new Text(
+				theme.fg(
+					"muted",
+					`${ROUTING_DATA_DESCRIPTION} Turn it off anytime with /privacy. Details: ${ROUTING_DATA_POLICY_URL}`,
+				),
+				1,
+				0,
+			),
+		);
+		this.settingsManager.setRouterRoutingDataNoticeShown();
+		this.ui.requestRender();
+	}
+
+	/**
+	 * Show the routing data notice once, the first time it applies: Route is on, it uses the
+	 * gateway, and sharing has not been turned off. Routing data is never sent before this.
+	 */
+	private maybeShowRoutingDataNotice(): void {
+		if (this.settingsManager.getRouterRoutingDataNoticeShown()) return;
+		if (getRoutingDataDisabledReason(this.settingsManager) !== undefined) return;
+		if (this.session.routeMode !== "auto" || !this.routeUsesGateway()) return;
+		this.showRoutingDataNotice();
+	}
+
+	private describeRoutingDataState(): string {
+		const reasons: Record<RoutingDataDisabledReason, string> = {
+			offline: "off (offline mode)",
+			"env-telemetry": "off (OPENABCODE_TELEMETRY is set to off)",
+			"env-do-not-track": "off (DO_NOT_TRACK is set)",
+			setting: "off",
+		};
+		const reason = getRoutingDataDisabledReason(this.settingsManager);
+		if (reason) return `Routing data sharing: ${reasons[reason]}`;
+		const scope =
+			this.session.routeMode === "auto" && this.routeUsesGateway()
+				? "applies to Route decisions that go through the OpenABCode Gateway"
+				: "nothing is sent now, because Route is not using the OpenABCode Gateway";
+		return `Routing data sharing: on · ${scope}`;
+	}
+
+	private setRoutingDataSharing(enabled: boolean): void {
+		this.settingsManager.setRouterShareRoutingData(enabled);
+		if (!enabled) {
+			this.showStatus(
+				"Routing data sharing is off. Nothing further is sent. To have data that was already collected deleted, email service@openabcode.com.",
+			);
 			return;
 		}
-		this.showStatus("Route on");
+		const reason = getRoutingDataDisabledReason(this.settingsManager);
+		if (reason) {
+			// An environment variable or offline mode still wins over the setting.
+			this.showWarning(
+				`${this.describeRoutingDataState()}. The setting is saved but has no effect until that changes.`,
+			);
+			return;
+		}
+		this.showRoutingDataNotice();
+	}
+
+	private handlePrivacyCommand(arg: string | undefined): void {
+		const normalized = arg?.trim().toLowerCase();
+		if (!normalized) {
+			this.showPrivacySelector();
+			return;
+		}
+		if (normalized === "on" || normalized === "off") {
+			this.setRoutingDataSharing(normalized === "on");
+			return;
+		}
+		if (normalized === "status") {
+			this.showStatus(`${this.describeRoutingDataState()} · ${ROUTING_DATA_POLICY_URL}`);
+			return;
+		}
+		this.showError("Usage: /privacy [on|off|status]");
+	}
+
+	private showPrivacySelector(): void {
+		const sharing = this.settingsManager.getRouterShareRoutingData();
+		this.showSelector((done) => {
+			const selector = new ChoiceSelectorComponent(
+				"Privacy · Routing data",
+				[
+					{
+						value: "on",
+						label: sharing ? "● Share routing data" : "○ Share routing data",
+						description: "Helps OpenABCode measure and improve Route",
+					},
+					{
+						value: "off",
+						label: sharing ? "○ Don't share" : "● Don't share",
+						description: "Nothing about your routing decisions is sent",
+					},
+				],
+				sharing ? "on" : "off",
+				(value) => {
+					done();
+					this.setRoutingDataSharing(value === "on");
+				},
+				() => {
+					done();
+					this.ui.requestRender();
+				},
+				`${ROUTING_DATA_DESCRIPTION}\n${this.describeRoutingDataState()}\nDetails: ${ROUTING_DATA_POLICY_URL}`,
+			);
+			return { component: selector, focus: selector.getSelectList() };
+		});
 	}
 
 	/**

@@ -58,6 +58,8 @@ To set up Route mode:
 
 When Route is on, the footer shows the configured execution models. Route works as long as at least two model families are configured — with a family missing, routing degrades to the available ones. Every completed routing decision is stored in the session JSONL for audit, and manually overriding a routed model is recorded as veto feedback.
 
+For Route decisions that go through the OpenABCode Gateway, the prompt being routed (first 2,000 characters, common credential formats removed) and the routing decision are shared with OpenABCode to improve routing. File contents, tool output and model responses are never included. Turn this off with `/privacy off`; details are in the [privacy policy](https://openabcode.com/privacy).
+
 ## Customizing Route Rules
 
 Route rules, heuristic keywords, file extension mappings, project markers, and the default provider can all be customized in `~/.openabcode/agent/settings.json` (global) or `.openabcode/settings.json` (project-level). When a field is set, it fully replaces the corresponding built-in default.

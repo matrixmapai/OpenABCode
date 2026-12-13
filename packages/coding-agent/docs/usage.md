@@ -37,6 +37,7 @@ Type `/` in the editor to open command completion. Extensions can register custo
 | `/model` | Switch models |
 | `/route [on\|off\|status]` | Open the Route dashboard, or toggle/inspect task routing directly |
 | `/route strategy [hybrid\|classifier-only]` | Select how Route decides which family handles each task |
+| `/privacy [on\|off\|status]` | Choose whether routing data is shared with OpenABCode |
 | `/scoped-models` | Enable/disable models for Ctrl+P cycling |
 | `/settings` | Thinking level, theme, message delivery, transport |
 | `/resume` | Pick from previous sessions |
@@ -174,6 +175,32 @@ Route configuration is stored in `~/.openabcode/agent/settings.json`:
 	}
 }
 ```
+
+### Routing Improvement Data
+
+When a Route decision goes through the OpenABCode Gateway (its classifier or its execution model is an `openabcode/...` model), OpenABCode sends the gateway the information used to make that decision, so that routing can be measured and improved. Decisions made entirely with your own provider keys are never reported.
+
+What is sent for each such decision:
+
+- the prompt being routed, limited to its first 2,000 characters;
+- short excerpts (200 characters) of up to two of your preceding prompts;
+- the names of recognized project marker files in the working directory, such as `package.json` or `Dockerfile` (built-in names only, never other file names or paths);
+- the routing decision: strategy, method, chosen family, the models involved, how long the classifier took, and the kind of classifier failure if there was one;
+- whether you manually switched to another model family right afterwards.
+
+What is never sent: file contents (including files attached with `@file` and expanded `/skill:` contents, which are replaced by a placeholder), tool output, model responses, and the rest of the conversation. Common credential formats (API keys, tokens, private keys, passwords in assignments and URLs) are removed before sending. This is best effort and cannot recognize every secret.
+
+Nothing is sent until OpenABCode has shown you a notice about it in interactive mode. Reports are sent in the background and never delay or fail a prompt.
+
+Turn sharing off or on at any time:
+
+```text
+/privacy off
+/privacy on
+/privacy status
+```
+
+`/privacy` without arguments opens a selector. The choice is stored as `router.shareRoutingData` in the global `~/.openabcode/agent/settings.json`; a project's settings file cannot change it. Sharing is also off when `OPENABCODE_TELEMETRY` is `0`/`false`/`no`, when `DO_NOT_TRACK=1` is set, and in offline mode (`--offline` or `OPENABCODE_OFFLINE=1`). Retention and deletion are described in the [privacy policy](https://openabcode.com/privacy).
 
 ## Message Queue
 
@@ -413,7 +440,7 @@ openabcode --exclude-tools ask_question
 | `OPENABCODE_PACKAGE_DIR` | Override package directory, useful for Nix/Guix store paths |
 | `OPENABCODE_OFFLINE` | Disable startup network operations, including update checks, package update checks, and install/update telemetry |
 | `OPENABCODE_SKIP_VERSION_CHECK` | Skip the OpenABCode version update check at startup. This prevents the `openabcode.com` latest-version request |
-| `OPENABCODE_TELEMETRY` | Override install/update telemetry and provider attribution headers: `1`/`true`/`yes` or `0`/`false`/`no`. This does not disable update checks |
+| `OPENABCODE_TELEMETRY` | Override install/update telemetry and provider attribution headers: `1`/`true`/`yes` or `0`/`false`/`no`. `0`/`false`/`no` also turns off [routing data sharing](#routing-improvement-data). This does not disable update checks |
 | `OPENABCODE_CACHE_RETENTION` | Set to `long` for extended prompt cache where supported |
 | `VISUAL`, `EDITOR` | Fallback external editor for Ctrl+G when `externalEditor` is unset; defaults to Notepad on Windows and `nano` elsewhere |
 

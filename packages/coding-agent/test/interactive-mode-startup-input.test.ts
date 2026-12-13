@@ -6,6 +6,7 @@ import { ROUTE_PROVIDER_CHOICES } from "../src/core/router.ts";
 import type { ChoiceSelectorComponent } from "../src/modes/interactive/components/choice-selector.ts";
 import { InteractiveMode } from "../src/modes/interactive/interactive-mode.ts";
 import { initTheme } from "../src/modes/interactive/theme/theme.ts";
+import { stripAnsi } from "../src/utils/ansi.ts";
 
 type SubmitContext = {
 	defaultEditor: { onSubmit?: (text: string) => void };
@@ -124,6 +125,8 @@ describe("InteractiveMode /route configuration flow", () => {
 		let classifierModel: string | undefined;
 		let enabled = false;
 		let setupCompleted = false;
+		let shareRoutingData = true;
+		let routingDataNoticeShown = false;
 		let routeMode: "auto" | "manual" = "manual";
 		let selector: ChoiceSelectorComponent | undefined;
 
@@ -136,6 +139,17 @@ describe("InteractiveMode /route configuration flow", () => {
 			showRouteConfirmation: (InteractiveMode.prototype as unknown as Record<string, unknown>).showRouteConfirmation,
 			offerRouteAfterLogin: (InteractiveMode.prototype as unknown as Record<string, unknown>).offerRouteAfterLogin,
 			dismissRouteSetup: (InteractiveMode.prototype as unknown as Record<string, unknown>).dismissRouteSetup,
+			...Object.fromEntries(
+				[
+					"maybeShowRoutingDataNotice",
+					"showRoutingDataNotice",
+					"routeUsesGateway",
+					"describeRoutingDataState",
+					"setRoutingDataSharing",
+					"handlePrivacyCommand",
+					"showPrivacySelector",
+				].map((name) => [name, (InteractiveMode.prototype as unknown as Record<string, unknown>)[name]]),
+			),
 			disableRouteWithCurrentModel: (InteractiveMode.prototype as unknown as Record<string, unknown>)
 				.disableRouteWithCurrentModel,
 			enableRouteIfConfigured: (InteractiveMode.prototype as unknown as Record<string, unknown>)
@@ -200,12 +214,26 @@ describe("InteractiveMode /route configuration flow", () => {
 					setupCompleted = true;
 				}),
 				getRouterSetupCompleted: vi.fn(() => setupCompleted),
+				getRouterShareRoutingData: vi.fn(() => shareRoutingData),
+				setRouterShareRoutingData: vi.fn((next: boolean) => {
+					shareRoutingData = next;
+				}),
+				getRouterRoutingDataNoticeShown: vi.fn(() => routingDataNoticeShown),
+				setRouterRoutingDataNoticeShown: vi.fn(() => {
+					routingDataNoticeShown = true;
+				}),
 			},
 		};
 
 		return {
 			context,
 			getState: () => ({ routerModels: { ...routerModels }, classifierModel, enabled, routeMode }),
+			getPrivacy: () => ({ shareRoutingData, routingDataNoticeShown }),
+			/** Everything added to the chat as its own lines (not status updates), rendered to text. */
+			chatText: () =>
+				(context.chatContainer as { addChild: ReturnType<typeof vi.fn> }).addChild.mock.calls
+					.map(([child]) => stripAnsi((child as Component).render(400).join("\n")))
+					.join("\n"),
 			/** Run a /route subcommand. */
 			route: (arg: string) => (context.handleRouteCommand as (arg?: string) => Promise<void>).call(context, arg),
 			/** The confirmation screen opened by the last command, if any. */
@@ -408,6 +436,100 @@ describe("InteractiveMode /route configuration flow", () => {
 		await openDashboard();
 		await selectOff();
 		expect(context.showFixedModelFlow).toHaveBeenCalledOnce();
+	});
+
+	it("shows the routing data notice once when Route starts using the gateway, before anything is shared", async () => {
+		const { context, getPrivacy, chatText, route, choose } = createRouteContext(gatewayModels);
+
+		await route("on");
+		expect(getPrivacy().routingDataNoticeShown).toBe(false);
+		await choose("enable");
+
+		expect(getPrivacy().routingDataNoticeShown).toBe(true);
+		const notice = chatText();
+		expect(notice).toContain("Routing data sharing is on");
+		expect(notice).toContain("the prompt being routed (first 2,000 characters");
+		expect(notice).toContain("Turn it off anytime with /privacy");
+		expect(notice).toContain("https://openabcode.com/privacy");
+
+		// It is not repeated on later enables or starts.
+		const addChild = (context.chatContainer as { addChild: ReturnType<typeof vi.fn> }).addChild;
+		addChild.mockClear();
+		await route("on");
+		(context.maybeShowRoutingDataNotice as () => void).call(context);
+		expect(addChild).not.toHaveBeenCalled();
+	});
+
+	it("does not show the routing data notice when Route does not use the gateway or sharing is off", async () => {
+		const direct = createRouteContext([
+			{ provider: "anthropic", id: "claude-sonnet-4-6" },
+			{ provider: "openai", id: "gpt-5.4" },
+		]);
+		await direct.route("on");
+		await direct.choose("enable");
+		expect(direct.getState().routeMode).toBe("auto");
+		expect(direct.getPrivacy().routingDataNoticeShown).toBe(false);
+		expect(direct.chatText()).not.toContain("Routing data sharing");
+
+		const optedOut = createRouteContext(gatewayModels);
+		await optedOut.route("on");
+		(optedOut.context.handlePrivacyCommand as (arg?: string) => void).call(optedOut.context, "off");
+		await optedOut.choose("enable");
+		expect(optedOut.getState().routeMode).toBe("auto");
+		expect(optedOut.getPrivacy()).toEqual({ shareRoutingData: false, routingDataNoticeShown: false });
+		expect(optedOut.chatText()).not.toContain("Routing data sharing is on");
+	});
+
+	it("turns routing data sharing off and on with /privacy", async () => {
+		const { context, getPrivacy, chatText, takeSelector } = createRouteContext(gatewayModels);
+		const privacy = (arg?: string) => (context.handlePrivacyCommand as (arg?: string) => void).call(context, arg);
+
+		privacy("status");
+		expect(context.showStatus).toHaveBeenLastCalledWith(expect.stringContaining("Routing data sharing: on"));
+
+		privacy("off");
+		expect(getPrivacy().shareRoutingData).toBe(false);
+		expect(context.showStatus).toHaveBeenLastCalledWith(expect.stringContaining("Routing data sharing is off"));
+		privacy("status");
+		expect(context.showStatus).toHaveBeenLastCalledWith(expect.stringContaining("Routing data sharing: off"));
+
+		// Turning it on shows what is shared, which also counts as the notice.
+		privacy("on");
+		expect(getPrivacy()).toEqual({ shareRoutingData: true, routingDataNoticeShown: true });
+		expect(chatText()).toContain("Routing data sharing is on");
+
+		// The selector describes what is shared and applies the choice.
+		privacy();
+		const selector = takeSelector()!;
+		const rendered = stripAnsi(selector.render(400).join("\n"));
+		expect(rendered).toContain("Privacy · Routing data");
+		expect(rendered).toContain("File contents, tool output and model responses are not included");
+		expect(selector.getSelectList().getSelectedItem()?.value).toBe("on");
+		selector.getSelectList().onSelect?.({ value: "off", label: "off" });
+		expect(getPrivacy().shareRoutingData).toBe(false);
+
+		privacy("maybe");
+		expect(context.showError).toHaveBeenLastCalledWith("Usage: /privacy [on|off|status]");
+	});
+
+	it("reports when an environment variable keeps sharing off despite /privacy on", async () => {
+		vi.stubEnv("OPENABCODE_TELEMETRY", "0");
+		try {
+			const { context, getPrivacy, chatText } = createRouteContext(gatewayModels);
+			const privacy = (arg?: string) => (context.handlePrivacyCommand as (arg?: string) => void).call(context, arg);
+			privacy("status");
+			expect(context.showStatus).toHaveBeenLastCalledWith(
+				expect.stringContaining("Routing data sharing: off (OPENABCODE_TELEMETRY is set to off)"),
+			);
+			privacy("on");
+			expect(context.showWarning).toHaveBeenLastCalledWith(
+				expect.stringContaining("has no effect until that changes"),
+			);
+			expect(getPrivacy().routingDataNoticeShown).toBe(false);
+			expect(chatText()).not.toContain("Routing data sharing is on");
+		} finally {
+			vi.unstubAllEnvs();
+		}
 	});
 
 	it("continues first-run Route setup right after a login", async () => {

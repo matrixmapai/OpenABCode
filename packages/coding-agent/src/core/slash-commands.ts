@@ -24,6 +24,11 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		description: "Configure and toggle OpenABCode task routing",
 		argumentHint: "[on|off|status|strategy [hybrid|classifier-only]]",
 	},
+	{
+		name: "privacy",
+		description: "Choose whether routing data is shared with OpenABCode",
+		argumentHint: "[on|off|status]",
+	},
 	{ name: "scoped-models", description: "Enable/disable models for Ctrl+P cycling" },
 	{ name: "export", description: "Export session (HTML default, or specify path: .html/.jsonl)" },
 	{ name: "import", description: "Import and resume a session from a JSONL file" },

@@ -66,6 +66,8 @@ export interface RouterSettings {
 	enabled?: boolean; // default: false until the interactive Route setup is completed
 	strategy?: RouterStrategy; // default: "hybrid"; "classifier-only" skips heuristics and sticky reuse
 	setupCompleted?: boolean;
+	shareRoutingData?: boolean; // default: true - share routing improvement data for gateway-routed decisions (global setting only)
+	routingDataNoticeShown?: boolean; // set once the routing data notice has been shown; nothing is sent before that
 	classifierModel?: string; // "provider/modelId" used to classify each task
 	models?: {
 		google?: string; // "provider/modelId" preferred for google-routed tasks
@@ -835,6 +837,31 @@ export class SettingsManager {
 		this.markModified("defaultProvider");
 		this.markModified("defaultModel");
 		this.markModified("router");
+		this.save();
+	}
+
+	/**
+	 * Whether routing improvement data may be shared. Read from global settings only, so a
+	 * project's settings file can never turn sharing on for a user who turned it off.
+	 */
+	getRouterShareRoutingData(): boolean {
+		return this.globalSettings.router?.shareRoutingData ?? true;
+	}
+
+	setRouterShareRoutingData(enabled: boolean): void {
+		this.globalSettings.router = { ...this.globalSettings.router, shareRoutingData: enabled };
+		this.markModified("router", "shareRoutingData");
+		this.save();
+	}
+
+	/** Whether the user has been told about routing data collection (global settings only). */
+	getRouterRoutingDataNoticeShown(): boolean {
+		return this.globalSettings.router?.routingDataNoticeShown ?? false;
+	}
+
+	setRouterRoutingDataNoticeShown(): void {
+		this.globalSettings.router = { ...this.globalSettings.router, routingDataNoticeShown: true };
+		this.markModified("router", "routingDataNoticeShown");
 		this.save();
 	}
 

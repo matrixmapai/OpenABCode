@@ -41,6 +41,7 @@ import {
 	OPENABCODE_PROVIDER_ID as OPENABCODE_PROVIDER,
 	OPENABCODE_ROUTING_DECISION_HEADER,
 } from "@openabcode/ai/providers/openabcode";
+import { VERSION } from "../config.ts";
 import { getThemeByName, theme } from "../modes/interactive/theme/theme.ts";
 import { stripFrontmatter } from "../utils/frontmatter.ts";
 import { resolvePath } from "../utils/paths.ts";
@@ -95,6 +96,7 @@ import type { ModelRegistry } from "./model-registry.ts";
 import { expandPromptTemplate, type PromptTemplate } from "./prompt-templates.ts";
 import type { ResourceExtensionPaths, ResourceLoader } from "./resource-loader.ts";
 import {
+	builtInProjectMarkerNames,
 	type ClassifierResult,
 	classifyProviderDetailed,
 	classifyProviderHeuristic,
@@ -110,6 +112,16 @@ import {
 	type RoutingMethod,
 	routeProviderOf,
 } from "./router.ts";
+import {
+	isRoutingDataSharingActive,
+	prepareRoutingText,
+	ROUTING_DATA_CONTEXT_CHARS,
+	ROUTING_DATA_CONTEXT_ITEMS,
+	ROUTING_DATA_PROJECT_FILES,
+	ROUTING_DATA_PROMPT_CHARS,
+	type RoutingDataDestination,
+	RoutingDataReporter,
+} from "./routing-data.ts";
 import type { BranchSummaryEntry, CompactionEntry, SessionEntry, SessionManager } from "./session-manager.ts";
 import { CURRENT_SESSION_VERSION, getLatestCompactionEntry, type SessionHeader } from "./session-manager.ts";
 import type { SettingsManager } from "./settings-manager.ts";
@@ -426,6 +438,10 @@ export class AgentSession {
 	private _routeVetoChoice?: ProviderChoice;
 	/** Signal-relevant project files, collected once per cwd for the session. */
 	private _routeProjectFiles?: { cwd: string; files: string[] };
+	/** Sends routing improvement data to the gateway in the background (see routing-data.ts). */
+	private _routingDataReporter = new RoutingDataReporter({ clientVersion: VERSION });
+	/** The last decision that was reported, so a veto of it can be reported to the same gateway. */
+	private _lastReportedDecision?: { id: string; gatewayModel: Model<any> };
 
 	// Tool registry for extension getTools/setTools
 	private _toolRegistry: Map<string, AgentTool> = new Map();
@@ -932,6 +948,8 @@ export class AgentSession {
 			// Dispose must succeed even if an abort hook throws.
 		}
 
+		// Give routing data reports that are still in flight a moment to be delivered.
+		await this._routingDataReporter.flush();
 		await emitSessionShutdownEvent(this._extensionRunner, { type: "session_shutdown", reason: "quit" });
 		this._extensionRunner.invalidate(
 			"This extension ctx is stale after session replacement or reload. Do not use a captured openabcode or command ctx after ctx.newSession(), ctx.fork(), ctx.switchSession(), or ctx.reload(). For newSession, fork, and switchSession, move post-replacement work into withSession and use the ctx passed to withSession. For reload, do not use the old ctx after await ctx.reload().",
@@ -1854,6 +1872,7 @@ export class AgentSession {
 		let usedClassifier = false;
 		let stickyChoice: ProviderChoice | undefined;
 		let classifierFailure: ClassifierResult["failure"];
+		let classifierLatencyMs: number | undefined;
 		if (strategy === "hybrid") {
 			const heuristic = classifyProviderHeuristic({ text, projectFiles }, routerConfig, availableChoices);
 			// A sticky choice whose family became unavailable must be re-classified.
@@ -1896,6 +1915,7 @@ export class AgentSession {
 				this._emit({ type: "route_classifier_failed", errorMessage: auth.error });
 				return;
 			}
+			const classifierStartedAt = Date.now();
 			const result = await classifyProviderDetailed(
 				classifierModel,
 				{ text, projectFiles, recentContext: this._recentRouteContext() },
@@ -1910,6 +1930,7 @@ export class AgentSession {
 				routerConfig,
 				availableChoices,
 			);
+			classifierLatencyMs = Date.now() - classifierStartedAt;
 			usedClassifier = true;
 			if (result.failure) {
 				// Not a decision: keep the previous family when there is one and leave
@@ -1956,6 +1977,21 @@ export class AgentSession {
 		}
 		if (picked.model.provider === OPENABCODE_PROVIDER) {
 			this.agent.requestHeaders = { [OPENABCODE_ROUTING_DECISION_HEADER]: decision.id };
+		}
+		// Only decisions that already went through the gateway are reported, to that gateway.
+		const gatewayModel =
+			picked.model.provider === OPENABCODE_PROVIDER
+				? picked.model
+				: usedClassifier && classifierModel.provider === OPENABCODE_PROVIDER
+					? classifierModel
+					: undefined;
+		if (gatewayModel) {
+			this._reportRoutingDecision(gatewayModel, decision, {
+				text,
+				projectFiles,
+				classifierLatencyMs,
+				classifierError: classifierFailure?.reason,
+			});
 		}
 
 		if (previousModel && modelsAreEqual(picked.model, previousModel)) return;
@@ -2054,25 +2090,96 @@ export class AgentSession {
 		const chosen = routeProviderOf(model);
 		if (!chosen || chosen === vetoed.provider) return;
 		this._routeVetoChoice = chosen;
+		const timestamp = Date.now();
 		this.sessionManager.appendCustomEntry(ROUTING_FEEDBACK_ENTRY_TYPE, {
 			vetoedDecisionId: vetoed.id,
 			vetoedProvider: vetoed.provider,
 			chosenProvider: chosen,
-			timestamp: Date.now(),
+			timestamp,
 		});
+		// A veto is only reported for a decision that was itself reported.
+		const reported = this._lastReportedDecision;
+		this._lastReportedDecision = undefined;
+		if (reported?.id !== vetoed.id || !isRoutingDataSharingActive(this.settingsManager)) return;
+		void this._routingDataDestination(reported.gatewayModel).then((destination) => {
+			if (!destination) return;
+			this._routingDataReporter.report(destination, {
+				type: "veto",
+				decisionId: vetoed.id,
+				timestamp,
+				vetoedProvider: vetoed.provider,
+				chosenProvider: chosen,
+			});
+		});
+	}
+
+	/**
+	 * Report a routing decision as routing improvement data, if the user's settings allow it.
+	 * Runs in the background and never delays or fails the prompt. What is sent is limited to
+	 * what the privacy policy states; see routing-data.ts.
+	 */
+	private _reportRoutingDecision(
+		gatewayModel: Model<any>,
+		decision: RoutingDecision,
+		input: { text: string; projectFiles: string[]; classifierLatencyMs?: number; classifierError?: string },
+	): void {
+		if (!isRoutingDataSharingActive(this.settingsManager)) return;
+		const prompt = prepareRoutingText(input.text, ROUTING_DATA_PROMPT_CHARS);
+		if (!prompt) return;
+		const recentContext = this._recentUserTexts(ROUTING_DATA_CONTEXT_ITEMS)
+			.map((text) => prepareRoutingText(text, ROUTING_DATA_CONTEXT_CHARS))
+			.filter(Boolean);
+		const projectFiles = builtInProjectMarkerNames(input.projectFiles).slice(0, ROUTING_DATA_PROJECT_FILES);
+		this._lastReportedDecision = { id: decision.id, gatewayModel };
+		void this._routingDataDestination(gatewayModel).then((destination) => {
+			if (!destination) return;
+			this._routingDataReporter.report(destination, {
+				type: "decision",
+				id: decision.id,
+				timestamp: decision.timestamp,
+				strategy: decision.strategy ?? "hybrid",
+				method: decision.method ?? "classifier",
+				provider: decision.provider,
+				model: decision.model,
+				previousModel: decision.previousModel,
+				classifierModel: decision.classifierModel,
+				classifierLatencyMs: input.classifierLatencyMs,
+				classifierError: input.classifierError,
+				heuristicTriggered: decision.classifierModel ? decision.matchedSignals !== undefined : undefined,
+				prompt,
+				recentContext,
+				projectFiles,
+			});
+		});
+	}
+
+	/** The gateway a model's requests go to, with its API key; undefined when the key cannot be resolved. */
+	private async _routingDataDestination(gatewayModel: Model<any>): Promise<RoutingDataDestination | undefined> {
+		try {
+			const auth = await this._modelRegistry.getApiKeyAndHeaders(gatewayModel);
+			if (!auth.ok || !auth.apiKey) return undefined;
+			return { baseUrl: gatewayModel.baseUrl, apiKey: auth.apiKey };
+		} catch {
+			return undefined;
+		}
+	}
+
+	/** The most recent user prompts, oldest first. */
+	private _recentUserTexts(count: number): string[] {
+		const texts: string[] = [];
+		const messages = this.agent.state.messages;
+		for (let i = messages.length - 1; i >= 0 && texts.length < count; i--) {
+			const msg = messages[i];
+			if (msg.role !== "user") continue;
+			const text = this._getUserMessageText(msg as Message).trim();
+			if (text) texts.unshift(text);
+		}
+		return texts;
 	}
 
 	/** Recent user prompts (truncated) used as extra classifier context. */
 	private _recentRouteContext(): string[] {
-		const snippets: string[] = [];
-		const messages = this.agent.state.messages;
-		for (let i = messages.length - 1; i >= 0 && snippets.length < 2; i--) {
-			const msg = messages[i];
-			if (msg.role !== "user") continue;
-			const text = this._getUserMessageText(msg as Message).trim();
-			if (text) snippets.unshift(text.slice(0, 200));
-		}
-		return snippets;
+		return this._recentUserTexts(2).map((text) => text.slice(0, 200));
 	}
 
 	/**
