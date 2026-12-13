@@ -53,7 +53,7 @@ To set up Route mode:
 
 1. Run `/login` and configure the providers you want to use.
 2. Run `/route` to open the unified Route configuration dashboard (or run `/route on` directly).
-   - Authenticated family slots (**Claude**, **ChatGPT**, **Gemini**) and the **Classifier model** are automatically pre-populated with smart defaults when available.
+   - Unconfigured family slots (**Claude**, **ChatGPT**, **Gemini**) and the **Classifier model** show suggested models when available. They are saved once you confirm them while enabling Route, or when you pick a model yourself.
    - Select any family row or **Classifier model** in `/route` to customize the bound model, then select `on` to enable automatic routing.
 
 When Route is on, the footer shows the configured execution models. Route works as long as at least two model families are configured — with a family missing, routing degrades to the available ones. Every completed routing decision is stored in the session JSONL for audit, and manually overriding a routed model is recorded as veto feedback.

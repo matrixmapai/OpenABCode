@@ -1,6 +1,6 @@
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { type Component, truncateToWidth, visibleWidth } from "@openabcode/tui";
-import type { AgentSession } from "../../../core/agent-session.ts";
+import type { AgentSession, RouteStatus } from "../../../core/agent-session.ts";
 import { areExperimentalFeaturesEnabled } from "../../../core/experimental.ts";
 import type { ReadonlyFooterDataProvider } from "../../../core/footer-data-provider.ts";
 import { theme } from "../theme/theme.ts";
@@ -49,6 +49,17 @@ function formatRouteModel(reference: string | undefined): string {
 	return reference.slice(separator + 1);
 }
 
+/** How long a computed Route status is reused across renders. */
+const ROUTE_STATUS_CACHE_MS = 1000;
+
+/** Why Route is on but will not route the next prompt, in footer wording. */
+function formatRouteInactiveReason(status: RouteStatus): string {
+	if (status.inactiveReason === "not-enough-families") {
+		return `needs 2 model families (${status.availableChoices.length} available)`;
+	}
+	return "classifier model not available";
+}
+
 /**
  * Footer component that shows pwd, token stats, and context usage.
  * Computes token/context stats from session, gets git branch and extension statuses from provider.
@@ -57,6 +68,8 @@ export class FooterComponent implements Component {
 	private autoCompactEnabled = true;
 	private session: AgentSession;
 	private footerData: ReadonlyFooterDataProvider;
+	/** Route status is recomputed at most once per ROUTE_STATUS_CACHE_MS; render runs far more often. */
+	private routeStatusCache?: { at: number; status: RouteStatus };
 
 	constructor(session: AgentSession, footerData: ReadonlyFooterDataProvider) {
 		this.session = session;
@@ -65,6 +78,15 @@ export class FooterComponent implements Component {
 
 	setSession(session: AgentSession): void {
 		this.session = session;
+		this.routeStatusCache = undefined;
+	}
+
+	private getRouteStatus(): RouteStatus {
+		const now = Date.now();
+		if (!this.routeStatusCache || now - this.routeStatusCache.at >= ROUTE_STATUS_CACHE_MS) {
+			this.routeStatusCache = { at: now, status: this.session.getRouteStatus() };
+		}
+		return this.routeStatusCache.status;
 	}
 
 	setAutoCompactEnabled(enabled: boolean): void {
@@ -72,11 +94,11 @@ export class FooterComponent implements Component {
 	}
 
 	/**
-	 * No-op: git branch caching now handled by provider.
-	 * Kept for compatibility with existing call sites in interactive-mode.
+	 * Drop the cached Route status so the next render reflects a model, auth,
+	 * or Route change immediately. Git branch caching is handled by the provider.
 	 */
 	invalidate(): void {
-		// No-op: git branch is cached/invalidated by provider
+		this.routeStatusCache = undefined;
 	}
 
 	/**
@@ -174,7 +196,9 @@ export class FooterComponent implements Component {
 
 		// Add model name on the right side, plus thinking level if model supports it
 		const modelName = state.model?.id || "no-model";
-		const showCurrentModel = this.session.routeMode !== "auto";
+		// While Route is on but inactive, prompts run on the current model, so keep showing it.
+		const routeStatus = this.getRouteStatus();
+		const showCurrentModel = !routeStatus.active;
 
 		let statsLeftWidth = visibleWidth(statsLeft);
 
@@ -238,7 +262,7 @@ export class FooterComponent implements Component {
 		const pwdLine = truncateToWidth(theme.fg("dim", pwd), width, theme.fg("dim", "..."));
 		const lines = [pwdLine, dimStatsLeft + dimRemainder];
 
-		if (this.session.routeMode === "auto") {
+		if (routeStatus.active) {
 			const routeModels = this.session.settingsManager.getRouterModels();
 			const routeLine = [
 				"Route",
@@ -247,6 +271,10 @@ export class FooterComponent implements Component {
 				formatRouteModel(routeModels.anthropic),
 			].join(" · ");
 			lines.push(truncateToWidth(theme.fg("dim", routeLine), width, theme.fg("dim", "...")));
+		} else if (routeStatus.mode === "auto") {
+			// Route is switched on but will not route: say so instead of listing models.
+			const routeLine = `Route inactive · ${formatRouteInactiveReason(routeStatus)} · /route`;
+			lines.push(truncateToWidth(theme.fg("warning", routeLine), width, theme.fg("dim", "...")));
 		}
 
 		// Add extension statuses on a single line, sorted by key alphabetically

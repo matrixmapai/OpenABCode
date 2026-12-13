@@ -1,8 +1,11 @@
 import type { AgentMessage } from "@openabcode/agent-core";
-import { describe, expect, it, vi } from "vitest";
-import type { RouteStatus } from "../src/core/agent-session.ts";
+import type { Component } from "@openabcode/tui";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import type { RouteClassifierCheck, RouteStatus } from "../src/core/agent-session.ts";
 import { ROUTE_PROVIDER_CHOICES } from "../src/core/router.ts";
+import type { ChoiceSelectorComponent } from "../src/modes/interactive/components/choice-selector.ts";
 import { InteractiveMode } from "../src/modes/interactive/interactive-mode.ts";
+import { initTheme } from "../src/modes/interactive/theme/theme.ts";
 
 type SubmitContext = {
 	defaultEditor: { onSubmit?: (text: string) => void };
@@ -107,19 +110,37 @@ describe("InteractiveMode startup input", () => {
 });
 
 describe("InteractiveMode /route configuration flow", () => {
-	function createRouteContext(models: Array<{ provider: string; id: string }>) {
+	beforeAll(() => initTheme("dark"));
+
+	function createRouteContext(
+		models: Array<{ provider: string; id: string }>,
+		classifierCheck: () => RouteClassifierCheck = () => ({
+			ok: true,
+			model: { provider: "faux", id: "classifier" },
+			latencyMs: 1,
+		}),
+	) {
 		const routerModels: Record<string, string> = {};
 		let classifierModel: string | undefined;
 		let enabled = false;
+		let setupCompleted = false;
 		let routeMode: "auto" | "manual" = "manual";
+		let selector: ChoiceSelectorComponent | undefined;
 
 		const context: Record<string, unknown> = {
 			getModelCandidates: vi.fn(async () => models),
 			resolveRouteCandidate: (InteractiveMode.prototype as unknown as Record<string, unknown>).resolveRouteCandidate,
-			ensureSmartRouteDefaults: (InteractiveMode.prototype as unknown as Record<string, unknown>)
-				.ensureSmartRouteDefaults,
+			resolveRouteSetup: (InteractiveMode.prototype as unknown as Record<string, unknown>).resolveRouteSetup,
+			saveSuggestedRouteSetup: (InteractiveMode.prototype as unknown as Record<string, unknown>)
+				.saveSuggestedRouteSetup,
+			showRouteConfirmation: (InteractiveMode.prototype as unknown as Record<string, unknown>).showRouteConfirmation,
+			offerRouteAfterLogin: (InteractiveMode.prototype as unknown as Record<string, unknown>).offerRouteAfterLogin,
+			dismissRouteSetup: (InteractiveMode.prototype as unknown as Record<string, unknown>).dismissRouteSetup,
+			disableRouteWithCurrentModel: (InteractiveMode.prototype as unknown as Record<string, unknown>)
+				.disableRouteWithCurrentModel,
 			enableRouteIfConfigured: (InteractiveMode.prototype as unknown as Record<string, unknown>)
 				.enableRouteIfConfigured,
+			verifyRouteClassifier: (InteractiveMode.prototype as unknown as Record<string, unknown>).verifyRouteClassifier,
 			showRouteStatusSummary: (InteractiveMode.prototype as unknown as Record<string, unknown>)
 				.showRouteStatusSummary,
 			handleRouteCommand: (InteractiveMode.prototype as unknown as Record<string, unknown>).handleRouteCommand,
@@ -132,10 +153,16 @@ describe("InteractiveMode /route configuration flow", () => {
 			showWarning: vi.fn(),
 			showError: vi.fn(),
 			footer: { invalidate: vi.fn() },
+			ui: { requestRender: vi.fn() },
+			chatContainer: { addChild: vi.fn() },
+			showSelector: (create: (done: () => void) => { component: Component; focus: Component }) => {
+				selector = create(() => {}).component as ChoiceSelectorComponent;
+			},
 			session: {
 				get routeMode() {
 					return routeMode;
 				},
+				routeStrategy: "hybrid",
 				model: models[0],
 				getRouteStatus: vi.fn(
 					(): RouteStatus => ({
@@ -149,9 +176,11 @@ describe("InteractiveMode /route configuration flow", () => {
 				setRouteMode: vi.fn((mode: "auto" | "manual") => {
 					routeMode = mode;
 				}),
+				checkRouteClassifier: vi.fn(async () => classifierCheck()),
 				setFixedModelAndDisableRouter: vi.fn(async () => {
 					routeMode = "manual";
 					enabled = false;
+					setupCompleted = true;
 				}),
 				modelRegistry: {
 					hasConfiguredAuth: vi.fn(() => true),
@@ -168,25 +197,61 @@ describe("InteractiveMode /route configuration flow", () => {
 				}),
 				setRouterEnabledAndSetupCompleted: vi.fn((next: boolean) => {
 					enabled = next;
+					setupCompleted = true;
 				}),
+				getRouterSetupCompleted: vi.fn(() => setupCompleted),
 			},
 		};
 
 		return {
 			context,
 			getState: () => ({ routerModels: { ...routerModels }, classifierModel, enabled, routeMode }),
+			/** Run a /route subcommand. */
+			route: (arg: string) => (context.handleRouteCommand as (arg?: string) => Promise<void>).call(context, arg),
+			/** The confirmation screen opened by the last command, if any. */
+			takeSelector: () => {
+				const opened = selector;
+				selector = undefined;
+				return opened;
+			},
+			/** Choose an item on the confirmation screen and wait for the resulting enable attempt. */
+			choose: async (value: string) => {
+				const opened = selector;
+				selector = undefined;
+				if (!opened) throw new Error("No selector opened");
+				const checks = (context.session as { checkRouteClassifier: ReturnType<typeof vi.fn> }).checkRouteClassifier;
+				const before = checks.mock.calls.length;
+				opened.getSelectList().onSelect?.({ value, label: value });
+				if (value === "enable") await vi.waitFor(() => expect(checks.mock.calls.length).toBe(before + 1));
+				await new Promise((resolve) => setTimeout(resolve, 0));
+			},
 		};
 	}
 
-	it("auto-populates smart defaults and enables Route in one step via /route on", async () => {
-		const { context, getState } = createRouteContext([
-			{ provider: "openabcode", id: "claude-opus-4-8" },
-			{ provider: "openabcode", id: "gpt-5.5" },
-			{ provider: "openabcode", id: "gemini-3.1-pro-preview" },
-			{ provider: "openabcode", id: "gemini-3.1-flash-lite" },
-		]);
+	const gatewayModels = [
+		{ provider: "openabcode", id: "claude-opus-4-8" },
+		{ provider: "openabcode", id: "gpt-5.5" },
+		{ provider: "openabcode", id: "gemini-3.1-pro-preview" },
+		{ provider: "openabcode", id: "gemini-3.1-flash-lite" },
+	];
 
-		await (context.handleRouteCommand as (arg?: string) => Promise<void>).call(context, "on");
+	it("shows the suggested models for confirmation and saves them only after the user enables Route", async () => {
+		const { context, getState, route, takeSelector, choose } = createRouteContext(gatewayModels);
+
+		await route("on");
+
+		// Nothing is saved or enabled until the user has seen the models.
+		expect(getState()).toEqual({ routerModels: {}, classifierModel: undefined, enabled: false, routeMode: "manual" });
+		const confirmation = takeSelector();
+		const rendered = confirmation?.render(120).join("\n") ?? "";
+		expect(rendered).toContain("Confirm models");
+		expect(rendered).toContain("claude-opus-4-8 [openabcode] (suggested)");
+		expect(rendered).toContain("gpt-5.5 [openabcode] (suggested)");
+		expect(rendered).toContain("gemini-3.1-pro-preview [openabcode] (suggested)");
+		expect(rendered).toContain("Classifier: gemini-3.1-flash-lite [openabcode] (suggested)");
+
+		await route("on");
+		await choose("enable");
 
 		const state = getState();
 		expect(state.classifierModel).toBe("openabcode/gemini-3.1-flash-lite");
@@ -197,26 +262,197 @@ describe("InteractiveMode /route configuration flow", () => {
 		});
 		expect(state.enabled).toBe(true);
 		expect(state.routeMode).toBe("auto");
-		expect(context.showStatus).toHaveBeenCalledWith("Route on");
+		expect(context.showStatus).toHaveBeenLastCalledWith("Route on");
+
+		// With every slot saved, /route on needs no confirmation.
+		await route("on");
+		expect(takeSelector()).toBeUndefined();
+		expect(context.showStatus).toHaveBeenLastCalledWith("Route on");
+	});
+
+	it("does not save suggestions when the user only looks at Route or cancels the confirmation", async () => {
+		const { context, getState, route, takeSelector } = createRouteContext(gatewayModels);
+		context.showRouteSelector = (InteractiveMode.prototype as unknown as Record<string, unknown>).showRouteSelector;
+
+		await route("status");
+		expect(context.showStatus).toHaveBeenLastCalledWith(
+			expect.stringContaining("Claude: not set (suggested: claude-opus-4-8 [openabcode])"),
+		);
+		await (context.showRouteSelector as () => Promise<void>).call(context);
+		expect(takeSelector()?.render(200).join("\n")).toContain("Suggested: claude-opus-4-8 [openabcode]");
+
+		await route("on");
+		takeSelector()?.getSelectList().onCancel?.();
+
+		expect(getState()).toEqual({ routerModels: {}, classifierModel: undefined, enabled: false, routeMode: "manual" });
+	});
+
+	it("lets the user choose models instead of enabling with the suggestions", async () => {
+		const { context, getState, route, choose } = createRouteContext(gatewayModels);
+
+		await route("on");
+		await choose("customize");
+
+		expect(context.showRouteSelector).toHaveBeenCalledOnce();
+		expect(getState()).toMatchObject({ routerModels: {}, enabled: false, routeMode: "manual" });
+	});
+
+	it("does not enable Route when the classifier check fails", async () => {
+		const { context, getState, route, choose } = createRouteContext(gatewayModels, () => ({
+			ok: false,
+			model: { provider: "openabcode", id: "gemini-3.1-flash-lite" },
+			error: "403: Invalid OpenABCode bearer token",
+		}));
+
+		await route("on");
+		await choose("enable");
+
+		expect(getState()).toMatchObject({ enabled: false, routeMode: "manual" });
+		expect(context.showError).toHaveBeenCalledWith(
+			"Route classifier check failed (gemini-3.1-flash-lite [openabcode]): 403: Invalid OpenABCode bearer token",
+		);
+		expect(context.showStatus).toHaveBeenLastCalledWith(expect.stringContaining("Route not enabled"));
+		expect(context.showStatus).not.toHaveBeenCalledWith("Route on");
+	});
+
+	it("refuses to enable Route with fewer than two families, without asking for anything else", async () => {
+		const { context, getState, route, takeSelector } = createRouteContext([
+			{ provider: "anthropic", id: "claude-sonnet-4-6" },
+		]);
+
+		await route("on");
+
+		expect(takeSelector()).toBeUndefined();
+		expect(getState()).toMatchObject({ routerModels: {}, enabled: false, routeMode: "manual" });
+		expect(context.showWarning).toHaveBeenCalledWith(
+			expect.stringContaining("Route requires at least 2 model families"),
+		);
+		expect(context.showRouteClassifierSelector).not.toHaveBeenCalled();
+		expect(context.showRouteFamilyModelSelector).not.toHaveBeenCalled();
 	});
 
 	it("supports /route off and /route status subcommands directly", async () => {
-		const { context, getState } = createRouteContext([
+		const { context, getState, route, choose } = createRouteContext([
 			{ provider: "anthropic", id: "claude-sonnet-4-6" },
 			{ provider: "openai", id: "gpt-5.4" },
 		]);
 
-		await (context.handleRouteCommand as (arg?: string) => Promise<void>).call(context, "on");
+		await route("on");
+		await choose("enable");
 		expect(getState().routeMode).toBe("auto");
 		expect(context.showStatus).toHaveBeenLastCalledWith("Route on (degraded)");
 
-		await (context.handleRouteCommand as (arg?: string) => Promise<void>).call(context, "status");
+		await route("status");
 		expect(context.showStatus).toHaveBeenLastCalledWith(
 			expect.stringContaining("Route ON (degraded) · Strategy: hybrid · Claude: claude-sonnet-4-6 [anthropic]"),
 		);
 
-		await (context.handleRouteCommand as (arg?: string) => Promise<void>).call(context, "off");
+		await route("off");
 		expect(getState().routeMode).toBe("manual");
 		expect(context.showStatus).toHaveBeenLastCalledWith("Route off · claude-sonnet-4-6 [anthropic]");
+	});
+
+	it("treats Esc on first-run Route setup as not now and stops asking again", async () => {
+		const { context, getState, takeSelector } = createRouteContext(gatewayModels);
+		const settings = context.settingsManager as { getRouterSetupCompleted: () => boolean };
+		context.showRouteSelector = (InteractiveMode.prototype as unknown as Record<string, unknown>).showRouteSelector;
+		const openDashboard = () => (context.showRouteSelector as (title?: string) => Promise<void>).call(context);
+
+		await openDashboard();
+		expect(settings.getRouterSetupCompleted()).toBe(false);
+		takeSelector()?.getSelectList().onCancel?.();
+
+		expect(settings.getRouterSetupCompleted()).toBe(true);
+		expect(getState()).toEqual({ routerModels: {}, classifierModel: undefined, enabled: false, routeMode: "manual" });
+		expect(context.showStatus).toHaveBeenLastCalledWith("Route is off. Run /route anytime to turn it on.");
+
+		// Later visits to /route close silently.
+		(context.showStatus as ReturnType<typeof vi.fn>).mockClear();
+		await openDashboard();
+		takeSelector()?.getSelectList().onCancel?.();
+		expect(context.showStatus).not.toHaveBeenCalled();
+	});
+
+	it("treats Esc on the first-run confirmation screen as not now", async () => {
+		const { context, getState, route, takeSelector } = createRouteContext(gatewayModels);
+		const settings = context.settingsManager as { getRouterSetupCompleted: () => boolean };
+
+		await route("on");
+		takeSelector()?.getSelectList().onCancel?.();
+
+		expect(settings.getRouterSetupCompleted()).toBe(true);
+		expect(getState()).toMatchObject({ routerModels: {}, enabled: false, routeMode: "manual" });
+		expect(context.showStatus).toHaveBeenLastCalledWith("Route is off. Run /route anytime to turn it on.");
+	});
+
+	it("turns Route off from the dashboard the same way as /route off", async () => {
+		const { context, getState, route, choose, takeSelector } = createRouteContext(gatewayModels);
+		context.showRouteSelector = (InteractiveMode.prototype as unknown as Record<string, unknown>).showRouteSelector;
+		const openDashboard = () => (context.showRouteSelector as () => Promise<void>).call(context);
+		const selectOff = async () => {
+			takeSelector()?.getSelectList().onSelect?.({ value: "off", label: "off" });
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		};
+		await route("on");
+		await choose("enable");
+		expect(getState().routeMode).toBe("auto");
+
+		// Route on: off keeps the current model without asking for a provider or model.
+		await openDashboard();
+		await selectOff();
+		expect(getState().routeMode).toBe("manual");
+		expect(context.showStatus).toHaveBeenLastCalledWith("Route off · claude-opus-4-8 [openabcode]");
+		expect(context.showFixedModelFlow).not.toHaveBeenCalled();
+
+		// Route already off: the same row opens the fixed-model picker.
+		await openDashboard();
+		await selectOff();
+		expect(context.showFixedModelFlow).toHaveBeenCalledOnce();
+	});
+
+	it("continues first-run Route setup right after a login", async () => {
+		const { context } = createRouteContext(gatewayModels);
+
+		await (context.offerRouteAfterLogin as () => Promise<void>).call(context);
+
+		expect(context.showRouteSelector).toHaveBeenCalledWith("Route setup");
+	});
+
+	it("points out a family that became available while Route is on", async () => {
+		const models = [
+			{ provider: "anthropic", id: "claude-sonnet-4-6" },
+			{ provider: "openai", id: "gpt-5.4" },
+		];
+		const { context, getState, route, choose, takeSelector } = createRouteContext(models);
+		await route("on");
+		await choose("enable");
+
+		// Logging in to a provider that Route already uses changes nothing.
+		await (context.offerRouteAfterLogin as () => Promise<void>).call(context);
+		expect((context.chatContainer as { addChild: ReturnType<typeof vi.fn> }).addChild).not.toHaveBeenCalled();
+
+		models.push({ provider: "google", id: "gemini-3.1-pro-preview" });
+		await (context.offerRouteAfterLogin as () => Promise<void>).call(context);
+
+		expect(context.showRouteSelector).not.toHaveBeenCalled();
+		const added = (context.chatContainer as { addChild: ReturnType<typeof vi.fn> }).addChild.mock.calls
+			.map(([child]) => (child as Component).render(120).join("\n"))
+			.join("\n");
+		expect(added).toContain("Route can now also use Gemini. Run /route on to review and add.");
+		// The new family is not added behind the user's back.
+		expect(getState().routerModels.google).toBeUndefined();
+
+		await route("on");
+		expect(takeSelector()?.render(120).join("\n")).toContain("gemini-3.1-pro-preview [google] (suggested)");
+	});
+
+	it("does not bring up Route after a login when Route was turned off", async () => {
+		const { context, route } = createRouteContext(gatewayModels);
+		await route("off");
+
+		await (context.offerRouteAfterLogin as () => Promise<void>).call(context);
+
+		expect(context.showRouteSelector).not.toHaveBeenCalled();
+		expect((context.chatContainer as { addChild: ReturnType<typeof vi.fn> }).addChild).not.toHaveBeenCalled();
 	});
 });

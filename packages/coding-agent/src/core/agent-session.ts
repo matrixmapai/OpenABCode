@@ -95,7 +95,8 @@ import type { ModelRegistry } from "./model-registry.ts";
 import { expandPromptTemplate, type PromptTemplate } from "./prompt-templates.ts";
 import type { ResourceExtensionPaths, ResourceLoader } from "./resource-loader.ts";
 import {
-	classifyProvider,
+	type ClassifierResult,
+	classifyProviderDetailed,
 	classifyProviderHeuristic,
 	filterProjectSignalFiles,
 	type ProviderChoice,
@@ -165,6 +166,13 @@ export type AgentSessionEvent =
 	| { type: "entry_appended"; entry: SessionEntry }
 	| { type: "session_info_changed"; name: string | undefined }
 	| { type: "thinking_level_changed"; level: ThinkingLevel }
+	| {
+			/** The Route classifier could not classify this prompt. */
+			type: "route_classifier_failed";
+			errorMessage: string;
+			/** Family used instead (previous choice or default). Absent when routing was skipped. */
+			fallbackProvider?: ProviderChoice;
+	  }
 	| {
 			type: "compaction_end";
 			reason: "manual" | "threshold" | "overflow";
@@ -294,6 +302,15 @@ const THINKING_LEVELS: ThinkingLevel[] = ["off", "minimal", "low", "medium", "hi
 const ROUTE_DISSENT_RECLASSIFY_AFTER = 2;
 /** Sticky turns after which the routing choice is revalidated by the classifier. */
 const ROUTE_STICKY_REVALIDATE_AFTER = 10;
+/** Timeout for the on-demand classifier check run when Route is enabled. */
+const ROUTE_CLASSIFIER_CHECK_TIMEOUT_MS = 20_000;
+/** Neutral sample task for the classifier check; any family is a valid answer. */
+const ROUTE_CLASSIFIER_CHECK_TASK = "Rename a local variable in one source file";
+
+/** Result of sending one real classification request to the configured Route classifier. */
+export type RouteClassifierCheck =
+	| { ok: true; model: { provider: string; id: string }; latencyMs: number }
+	| { ok: false; model?: { provider: string; id: string }; error: string };
 
 /** Diagnostic snapshot of the task router, for UI display and troubleshooting. */
 export interface RouteStatus {
@@ -1795,6 +1812,9 @@ export class AgentSession {
 	 *    choice, or when the sticky choice is stale
 	 * The heuristic never decides on its own; it only triggers re-classification.
 	 * The classifier-only strategy classifies every routed prompt.
+	 * A failed classification is never treated as a decision: the previous family
+	 * (or the default) serves the prompt, sticky state is left untouched so the
+	 * next prompt retries, and a route_classifier_failed event is emitted.
 	 * Routing degrades to the configured families and is skipped when fewer than
 	 * two are available or no authenticated classifier model is configured.
 	 * The switch is per-turn: it does not persist a new default model.
@@ -1826,22 +1846,18 @@ export class AgentSession {
 		if (availableChoices.length < 2) return;
 
 		const decisionID = `rtd_${randomUUID()}`;
-		const routerConfig: RouterConfig = {
-			keywords: this.settingsManager.getRouterHeuristicKeywords(),
-			rules: this.settingsManager.getRouterHeuristicRules(),
-			fileExtensions: this.settingsManager.getRouterHeuristicFileExtensions() as RouterConfig["fileExtensions"],
-			projectMarkers: this.settingsManager.getRouterHeuristicProjectMarkers() as RouterConfig["projectMarkers"],
-			defaultProvider: this.settingsManager.getRouterDefaultProvider() as ProviderChoice | undefined,
-		};
+		const routerConfig = this._getRouterConfig();
 		const projectFiles = await this._collectRouteProjectFiles(routerConfig);
 		let choice: ProviderChoice | undefined;
 		let method: RoutingMethod = "classifier";
 		let matchedSignals: string[] | undefined;
 		let usedClassifier = false;
+		let stickyChoice: ProviderChoice | undefined;
+		let classifierFailure: ClassifierResult["failure"];
 		if (strategy === "hybrid") {
 			const heuristic = classifyProviderHeuristic({ text, projectFiles }, routerConfig, availableChoices);
 			// A sticky choice whose family became unavailable must be re-classified.
-			const stickyChoice =
+			stickyChoice =
 				this._lastRouteChoice && availableChoices.includes(this._lastRouteChoice)
 					? this._lastRouteChoice
 					: undefined;
@@ -1876,8 +1892,11 @@ export class AgentSession {
 		// Both strategies share authentication, classifier context, and fallback handling.
 		if (!choice) {
 			const auth = await this._modelRegistry.getApiKeyAndHeaders(classifierModel);
-			if (!auth.ok) return;
-			choice = await classifyProvider(
+			if (!auth.ok) {
+				this._emit({ type: "route_classifier_failed", errorMessage: auth.error });
+				return;
+			}
+			const result = await classifyProviderDetailed(
 				classifierModel,
 				{ text, projectFiles, recentContext: this._recentRouteContext() },
 				{
@@ -1892,10 +1911,26 @@ export class AgentSession {
 				availableChoices,
 			);
 			usedClassifier = true;
-			if (strategyRevision === this._routeStrategyRevision) this._resetRouteStreaks();
+			if (result.failure) {
+				// Not a decision: keep the previous family when there is one and leave
+				// sticky state alone so the next prompt asks the classifier again.
+				classifierFailure = result.failure;
+				method = "fallback";
+				choice = stickyChoice ?? result.choice;
+			} else {
+				choice = result.choice;
+				if (strategyRevision === this._routeStrategyRevision) this._resetRouteStreaks();
+			}
 		}
-		if (strategyRevision === this._routeStrategyRevision) {
+		if (strategyRevision === this._routeStrategyRevision && !classifierFailure) {
 			this._lastRouteChoice = strategy === "hybrid" ? choice : undefined;
+		}
+		if (classifierFailure) {
+			this._emit({
+				type: "route_classifier_failed",
+				errorMessage: classifierFailure.message,
+				fallbackProvider: choice,
+			});
 		}
 
 		const picked = pickRouteModel(choice, available, hasAuth, configured);
@@ -1910,6 +1945,7 @@ export class AgentSession {
 			method,
 			matchedSignals,
 			classifierModel: usedClassifier ? { provider: classifierModel.provider, id: classifierModel.id } : undefined,
+			classifierError: classifierFailure?.message,
 			model: { provider: picked.model.provider, id: picked.model.id },
 			previousModel: previousModel ? { provider: previousModel.provider, id: previousModel.id } : undefined,
 			timestamp: Date.now(),
@@ -1935,6 +1971,53 @@ export class AgentSession {
 		this._stickyStreak = 0;
 		this._dissentStreak = 0;
 		this._dissentChoice = undefined;
+	}
+
+	private _getRouterConfig(): RouterConfig {
+		return {
+			keywords: this.settingsManager.getRouterHeuristicKeywords(),
+			rules: this.settingsManager.getRouterHeuristicRules(),
+			fileExtensions: this.settingsManager.getRouterHeuristicFileExtensions() as RouterConfig["fileExtensions"],
+			projectMarkers: this.settingsManager.getRouterHeuristicProjectMarkers() as RouterConfig["projectMarkers"],
+			defaultProvider: this.settingsManager.getRouterDefaultProvider() as ProviderChoice | undefined,
+		};
+	}
+
+	/**
+	 * Send one real classification request to the configured Route classifier.
+	 * A stored credential does not prove the classifier works, and classifier
+	 * failures during routing only degrade to a fallback family, so callers use
+	 * this to verify the classifier before turning Route on.
+	 */
+	async checkRouteClassifier(): Promise<RouteClassifierCheck> {
+		const classifierRef = this.settingsManager.getRouterClassifierModel();
+		const [classifierProvider, ...classifierIdParts] = classifierRef?.split("/") ?? [];
+		const classifierId = classifierIdParts.join("/");
+		const classifierModel = classifierProvider
+			? this._modelRegistry
+					.getAvailable()
+					.find(
+						(model) =>
+							model.provider === classifierProvider &&
+							model.id === classifierId &&
+							this._modelRegistry.hasConfiguredAuth(model),
+					)
+			: undefined;
+		if (!classifierModel) return { ok: false, error: "no authenticated classifier model is configured" };
+		const model = { provider: classifierModel.provider, id: classifierModel.id };
+		const auth = await this._modelRegistry.getApiKeyAndHeaders(classifierModel);
+		if (!auth.ok) return { ok: false, model, error: auth.error };
+		const startedAt = Date.now();
+		const result = await classifyProviderDetailed(
+			classifierModel,
+			{ text: ROUTE_CLASSIFIER_CHECK_TASK },
+			{ apiKey: auth.apiKey, headers: auth.headers, env: auth.env },
+			this._getRouterConfig(),
+			undefined,
+			ROUTE_CLASSIFIER_CHECK_TIMEOUT_MS,
+		);
+		if (result.failure) return { ok: false, model, error: result.failure.message };
+		return { ok: true, model, latencyMs: Date.now() - startedAt };
 	}
 
 	/** Signal-relevant project files (root + one level of subdirectories), cached per cwd. */

@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+### Added
+
+- `/route on` now sends one real request to the classifier model before enabling Route. If the classifier fails (invalid credentials, provider error, or no usable answer), the error is shown and Route is not enabled.
+- `route_classifier_failed` session event, emitted when Route mode could not classify a prompt.
+
+### Changed
+
+- `/route on` now lists the models Route is about to use and asks for confirmation when any of them is a suggestion that has not been saved yet. The previous guided setup, which in practice never appeared because suggestions were applied automatically, was removed.
+- Opening `/route` or running `/route status` no longer writes suggested models to `settings.json`. Suggestions are saved only when confirmed while enabling Route or when a model is picked for a slot.
+- A successful `/login` now continues to Route setup when no choice between Route and a fixed model has been made yet, and points out model families that became available while Route is on.
+- `/route on` with fewer than two available model families now reports that directly instead of first asking for a classifier model.
+- Closing first-run Route setup with Esc now counts as "not now": Route stays off and setup is no longer reopened on every start.
+- Selecting `off` in the `/route` dashboard while Route is on now locks the current model, like `/route off`, instead of asking for a provider and model. When Route is already off it still opens the fixed-model picker.
+- Route now suggests the latest model of each family by default: `claude-fable-5-2` for Claude, `gpt-6.3-astra` for ChatGPT and `gemini-4-carbon` for Gemini (previously `claude-opus-4-8`, `gpt-5.5` and `gemini-3.1-pro-preview`, which remain the fallbacks when a provider does not offer the latest model). The suggested classifier stays `gemini-3.1-flash-lite`. Models already saved in `settings.json` are not changed.
+
+### Fixed
+
+- The footer no longer lists Route models when Route is on but cannot route (fewer than two usable model families, or no usable classifier). It shows `Route inactive` with the reason and the current model instead.
+- Route classifiers that reason by default (for example `gpt-6-luna` or `gemini-3.8-flash`) no longer run out of output tokens before answering; the classifier output limit was raised from 16 to 1024 tokens. Previously these classifiers often returned no answer and the task silently went to the default family.
+- A failed Route classification is no longer treated as a decision. A warning shows the reason, the prompt runs on the previous family (or the default), the failure is recorded as a `fallback` routing entry with `classifierError`, and the next prompt asks the classifier again instead of reusing the fallback for up to ten prompts.
+
 ## [1.5.1] - 2026-12-13
 
 ### Changed

@@ -1,6 +1,6 @@
 import { visibleWidth } from "@openabcode/tui";
-import { beforeAll, describe, expect, it } from "vitest";
-import type { AgentSession } from "../src/core/agent-session.ts";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import type { AgentSession, RouteStatus } from "../src/core/agent-session.ts";
 import type { ReadonlyFooterDataProvider } from "../src/core/footer-data-provider.ts";
 import { FooterComponent, formatCwdForFooter } from "../src/modes/interactive/components/footer.ts";
 import { initTheme } from "../src/modes/interactive/theme/theme.ts";
@@ -23,6 +23,8 @@ function createSession(options: {
 	usage?: AssistantUsage;
 	routeMode?: "auto" | "manual";
 	routerModels?: { openai?: string; google?: string; anthropic?: string };
+	/** Overrides the Route status; defaults to active whenever routeMode is "auto". */
+	routeStatus?: () => Partial<RouteStatus>;
 }): AgentSession {
 	const usage = options.usage;
 	const entries =
@@ -58,6 +60,18 @@ function createSession(options: {
 			isUsingOAuth: () => false,
 		},
 		routeMode: options.routeMode ?? "manual",
+		getRouteStatus: (): RouteStatus => {
+			const mode = options.routeMode ?? "manual";
+			return {
+				mode,
+				strategy: "hybrid",
+				availableChoices: ["openai", "google", "anthropic"],
+				missingChoices: [],
+				active: mode === "auto",
+				inactiveReason: mode === "auto" ? undefined : "manual",
+				...options.routeStatus?.(),
+			};
+		},
 		settingsManager: {
 			getRouterModels: () => options.routerModels ?? {},
 		},
@@ -165,6 +179,57 @@ describe("FooterComponent width handling", () => {
 		expect(lines[1]).not.toContain("[test]");
 		const routeLine = lines[2];
 		expect(routeLine).toBe("Route · gpt-5.5 · gemini-3.1-flash-lite · claude-opus-4.8");
+	});
+
+	it("says Route is inactive and keeps showing the current model when Route cannot route", () => {
+		const session = createSession({
+			sessionName: "",
+			routeMode: "auto",
+			routerModels: { anthropic: "openabcode/claude-opus-4-8" },
+			routeStatus: () => ({
+				active: false,
+				inactiveReason: "not-enough-families",
+				availableChoices: ["anthropic"],
+				missingChoices: ["openai", "google"],
+			}),
+		});
+		const lines = new FooterComponent(session, createFooterData(1)).render(200).map(stripAnsi);
+		expect(lines[1]).toContain("test-model");
+		expect(lines[2]).toBe("Route inactive · needs 2 model families (1 available) · /route");
+
+		const noClassifier = createSession({
+			sessionName: "",
+			routeMode: "auto",
+			routeStatus: () => ({ active: false, inactiveReason: "no-classifier" }),
+		});
+		expect(new FooterComponent(noClassifier, createFooterData(1)).render(200).map(stripAnsi)[2]).toBe(
+			"Route inactive · classifier model not available · /route",
+		);
+	});
+
+	it("shows no Route line when Route is off", () => {
+		const session = createSession({ sessionName: "", routeMode: "manual" });
+		const lines = new FooterComponent(session, createFooterData(1)).render(200).map(stripAnsi);
+		expect(lines).toHaveLength(2);
+		expect(lines[1]).toContain("test-model");
+	});
+
+	it("reuses the Route status between renders and refreshes it on invalidate", () => {
+		let active = true;
+		const routeStatus = vi.fn(() => ({ active, inactiveReason: active ? undefined : ("no-classifier" as const) }));
+		const footer = new FooterComponent(
+			createSession({ sessionName: "", routeMode: "auto", routeStatus }),
+			createFooterData(1),
+		);
+
+		footer.render(200);
+		footer.render(200);
+		expect(routeStatus).toHaveBeenCalledOnce();
+
+		active = false;
+		footer.invalidate();
+		expect(footer.render(200).map(stripAnsi)[2]).toContain("Route inactive");
+		expect(routeStatus).toHaveBeenCalledTimes(2);
 	});
 
 	it("keeps the Route summary within narrow terminal widths", () => {
