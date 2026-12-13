@@ -78,7 +78,7 @@ export const KIMI_CODING_MODELS = {
 	} satisfies Model<"anthropic-messages">,
 	"kimi-for-coding": {
 		id: "kimi-for-coding",
-		name: "kimi-for-coding",
+		name: "Kimi K2.8 Preview",
 		api: "anthropic-messages",
 		provider: "kimi-coding",
 		baseUrl: "https://api.kimi.com/coding",
