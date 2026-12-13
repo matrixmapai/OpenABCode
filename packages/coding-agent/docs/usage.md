@@ -60,7 +60,7 @@ Type `/` in the editor to open command completion. Extensions can register custo
 
 ## Route Mode
 
-Route mode routes every non-empty new prompt before the main agent turn and selects one configured execution model from the OpenAI, Google, or Anthropic family. The selected model then runs the normal agent and tool loop.
+Route mode picks one configured execution model from the OpenAI, Google, or Anthropic family before every non-empty new prompt. Only the classifier model decides which family; how often it is asked depends on the [strategy](#per-prompt-routing). The selected model then runs the normal agent and tool loop.
 
 ### Configure Route
 
@@ -116,7 +116,7 @@ The classifier can use a direct provider, OpenRouter, or the OpenABCode gateway.
 When Route is on, the footer shows the configured execution models:
 
 ```text
-Route · gpt-5.5 · gemini-3.5-flash · claude-haiku-4.8
+Route · gpt-6.3-astra · gemini-4-carbon · claude-fable-5-2
 ```
 
 If Route is on but cannot route the next prompt, the footer says so instead and keeps showing the current model, which is the one that will be used:
@@ -140,23 +140,29 @@ Example decision:
 
 ```json
 {
+	"id": "rtd_0f8fad5b-d9cb-469f-a165-70867728950e",
 	"provider": "google",
-	"strategy": "classifier-only",
+	"source": "preferred",
+	"strategy": "hybrid",
 	"method": "classifier",
+	"matchedSignals": ["keyword:flutter", "project:pubspec.yaml"],
 	"classifierModel": {
 		"provider": "openabcode",
 		"id": "gemini-3.1-flash-lite"
 	},
 	"model": {
 		"provider": "openabcode",
-		"id": "gemini-3.5-flash"
+		"id": "gemini-4-carbon"
 	},
 	"previousModel": {
 		"provider": "openabcode",
-		"id": "claude-haiku-4.8"
-	}
+		"id": "claude-fable-5-2"
+	},
+	"timestamp": 1797000000000
 }
 ```
+
+`matchedSignals` lists the heuristic signals that triggered this re-classification; it is absent on the first classification of a session. A failed classification looks the same with `"method": "fallback"` and a `classifierError` such as `"timed out after 60s"`.
 
 Route configuration is stored in `~/.openabcode/agent/settings.json`:
 
@@ -164,14 +170,48 @@ Route configuration is stored in `~/.openabcode/agent/settings.json`:
 {
 	"router": {
 		"enabled": true,
-		"strategy": "classifier-only",
+		"strategy": "hybrid",
 		"setupCompleted": true,
 		"classifierModel": "openabcode/gemini-3.1-flash-lite",
 		"models": {
-			"openai": "openabcode/gpt-5.5",
-			"google": "openabcode/gemini-3.5-flash",
-			"anthropic": "openabcode/claude-haiku-4.8"
+			"openai": "openabcode/gpt-6.3-astra",
+			"google": "openabcode/gemini-4-carbon",
+			"anthropic": "openabcode/claude-fable-5-2"
 		}
+	}
+}
+```
+
+### Customizing Routing Rules
+
+The rules and heuristic tables can be overridden under `router` in `~/.openabcode/agent/settings.json` or, for a trusted project, `.openabcode/settings.json`. Each field is optional; when set, it fully replaces the corresponding built-in default rather than extending it.
+
+| Setting | What it changes |
+|---------|-----------------|
+| `rules` | Per-family instructions given to the classifier model (`openai`, `google`, `anthropic`). This is what decides which family a task goes to. |
+| `keywords` | Per-family prompt keywords used as heuristic signals. |
+| `fileExtensions` | File extension to family mappings, for example `{".dart": "google"}`. |
+| `projectMarkers` | Project marker file to family mappings, for example `{"pubspec.yaml": "google"}`. |
+| `defaultProvider` | Family the classifier is told to use when a task does not clearly fit another one, and the fallback when a classification fails and there is no previous family (default `anthropic`). |
+
+`keywords`, `fileExtensions` and `projectMarkers` never select a family themselves. In the `hybrid` strategy they only decide when the classifier is asked again (see [Per-Prompt Routing](#per-prompt-routing)); `classifier-only` ignores them.
+
+```json
+{
+	"router": {
+		"rules": {
+			"openai": "Test and automation: algorithms, code review, testing, data analysis, scripting",
+			"google": "Google ecosystem: Android, Flutter, Firebase, Google Cloud",
+			"anthropic": "General development: all code writing, editing, debugging, architecture, UI"
+		},
+		"keywords": {
+			"google": ["android", "flutter", "dart", "firebase", "gcp"]
+		},
+		"projectMarkers": {
+			"pubspec.yaml": "google",
+			"package.json": "anthropic"
+		},
+		"defaultProvider": "anthropic"
 	}
 }
 ```

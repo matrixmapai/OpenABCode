@@ -74,6 +74,17 @@ For VS Code, include `--wait` so openabcode resumes after the editor exits:
 }
 ```
 
+### Route
+
+| Setting | Type | Default | Description |
+|---------|------|---------|-------------|
+| `router.enabled` | boolean | `false` | Whether Route mode is on. Set through `/route` |
+| `router.strategy` | string | `"hybrid"` | `"hybrid"` or `"classifier-only"` |
+| `router.classifierModel` | string | - | `provider/modelId` of the classifier model |
+| `router.models` | object | - | `provider/modelId` per family: `openai`, `google`, `anthropic` |
+| `router.rules`, `router.keywords`, `router.fileExtensions`, `router.projectMarkers`, `router.defaultProvider` | object/string | built-in | Routing rule overrides; see [Customizing Routing Rules](usage.md#customizing-routing-rules) |
+| `router.shareRoutingData` | boolean | `true` | Share routing improvement data for gateway-routed decisions. Global setting only; see [Routing Improvement Data](usage.md#routing-improvement-data) |
+
 ### Telemetry and update checks
 
 `enableInstallTelemetry` only controls the anonymous install/update ping to `https://openabcode.com/api/report-install`. Opting out of telemetry does not disable update checks; OpenABCode can still fetch `https://openabcode.com/api/latest-version` to look for the latest version.
