@@ -87,7 +87,7 @@ For VS Code, include `--wait` so openabcode resumes after the editor exits:
 
 ### Telemetry and update checks
 
-`enableInstallTelemetry` only controls the anonymous install/update ping to `https://openabcode.com/api/report-install`. Opting out of telemetry does not disable update checks; OpenABCode can still fetch `https://openabcode.com/api/latest-version` to look for the latest version.
+`enableInstallTelemetry` only controls the anonymous install/update ping to `https://openabcode.com/api/report-install`. Opting out of telemetry does not disable update checks; OpenABCode can still fetch `https://openabcode.com/api/latest-version` (or, when that fails, the npm registry's `latest` tag of `@openabcode/coding-agent`) to look for the latest version.
 
 `router.shareRoutingData` (default `true`, global setting only) controls whether Route decisions that go through the OpenABCode Gateway share routing improvement data, including the prompt being routed. Change it with `/privacy`; see [Routing Improvement Data](usage.md#routing-improvement-data) for exactly what is sent.
 

@@ -335,7 +335,7 @@ openabcode uninstall <source> [-l]   # Alias for remove
 openabcode update [source|self|openabcode]   # Update openabcode only, or one package source
 openabcode update --all              # Update openabcode and packages; reconcile pinned git refs
 openabcode update --extensions       # Update packages only; reconcile pinned git refs
-openabcode update --self             # Update openabcode only
+openabcode update --self             # Update openabcode only (looks up the latest version on openabcode.com, then the npm registry)
 openabcode update --extension <src>  # Update one package
 openabcode list                      # List installed packages
 openabcode config                    # Enable/disable package resources

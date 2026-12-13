@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `openabcode update` failed with "Could not determine latest openabcode version" because `https://openabcode.com/api/latest-version` did not exist. The site now serves it, and the CLI falls back to the npm registry's `latest` tag when the site cannot answer, so the startup update notice works again too. When both fail, the error names each source and the reason (for example `openabcode.com: HTTP 404; npm registry: HTTP 503`). `openabcode update` no longer depends on `OPENABCODE_SKIP_VERSION_CHECK`, which only disables the startup check; offline mode still blocks it, with a clear message.
+
 ## [1.6.0] - 2026-12-13
 
 ### Added

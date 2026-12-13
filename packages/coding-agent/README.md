@@ -364,7 +364,7 @@ Use `/trust` in interactive mode to save a project trust decision for future ses
 
 OpenABCode has two separate startup features:
 
-- **Update check:** fetches `https://openabcode.com/api/latest-version` to check whether a newer version exists. Disable it with `OPENABCODE_SKIP_VERSION_CHECK=1`. Disabling update checks only turns off this check.
+- **Update check:** fetches `https://openabcode.com/api/latest-version` to check whether a newer version exists. If that request fails, it asks the npm registry (`registry.npmjs.org`) for the `latest` tag of `@openabcode/coding-agent` instead. Disable it with `OPENABCODE_SKIP_VERSION_CHECK=1`. Disabling update checks only turns off this startup check; `openabcode update` still looks up the latest version when you run it.
 - **Install/update telemetry:** after first install or a changelog-detected update, sends an anonymous version ping to `https://openabcode.com/api/report-install`. This setting also controls optional provider attribution headers for OpenRouter, Cloudflare, and direct NVIDIA NIM requests. Opt out by setting `enableInstallTelemetry` to `false` in `settings.json`, or by setting `OPENABCODE_TELEMETRY=0`. This does not disable update checks; OpenABCode may still contact `openabcode.com` for the latest version unless update checks are disabled or offline mode is enabled.
 
 Use `--offline` or `OPENABCODE_OFFLINE=1` to disable all startup network operations described here, including update checks, package update checks, and install/update telemetry.
