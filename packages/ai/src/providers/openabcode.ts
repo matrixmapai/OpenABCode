@@ -15,6 +15,7 @@ export function openabcodeGatewayBaseUrl(): string {
 
 /** Hosted model id -> upstream provider routed by the gateway. Mirrors LiteLLM model_name entries. */
 export const OPENABCODE_HOSTED_UPSTREAM: Record<string, "openai" | "anthropic" | "google"> = {
+	"claude-fable-5-2": "anthropic",
 	"claude-opus-5": "anthropic",
 	"claude-sonnet-5-5": "anthropic",
 	"claude-sonnet-5": "anthropic",
@@ -31,6 +32,7 @@ export const OPENABCODE_HOSTED_UPSTREAM: Record<string, "openai" | "anthropic" |
 	"claude-sonnet-4.6": "anthropic",
 	"claude-sonnet-4.5": "anthropic",
 	"claude-haiku-4.5": "anthropic",
+	"gemini-4-carbon": "google",
 	"gemini-4-argon": "google",
 	"gemini-3.8-flash": "google",
 	"gemini-3.7-flash": "google",
@@ -45,6 +47,7 @@ export const OPENABCODE_HOSTED_UPSTREAM: Record<string, "openai" | "anthropic" |
 	"gemini-3.1-flash-image": "google",
 	"gemini-3.1-flash-image-preview": "google",
 	"gemini-3.1-flash-lite-image": "google",
+	"gpt-6.3-astra": "openai",
 	"gpt-6.1-sol": "openai",
 	"gpt-6-astra": "openai",
 	"gpt-6-sol": "openai",

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Added `claude-fable-5-2`, `gpt-6.3-astra` and `gemini-4-carbon` to the built-in OpenABCode Gateway model list, so they are available before the gateway model sync has run.
+
 ## [1.5.1] - 2026-12-13
 
 ### Changed
