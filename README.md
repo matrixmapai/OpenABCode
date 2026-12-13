@@ -55,14 +55,17 @@ To set up Route mode:
 2. Run `/route` to open the unified Route configuration dashboard (or run `/route on` directly).
    - Unconfigured family slots (**Claude**, **ChatGPT**, **Gemini**) and the **Classifier model** show suggested models when available. They are saved once you confirm them while enabling Route, or when you pick a model yourself.
    - Select any family row or **Classifier model** in `/route` to customize the bound model, then select `on` to enable automatic routing.
+   - When you enable Route, OpenABCode lists the models it is about to use if any of them is still a suggestion, and sends one test request to the classifier. If the classifier does not answer, Route stays off and the error is shown.
 
-When Route is on, the footer shows the configured execution models. Route works as long as at least two model families are configured — with a family missing, routing degrades to the available ones. Every completed routing decision is stored in the session JSONL for audit, and manually overriding a routed model is recorded as veto feedback.
+When Route is on, the footer shows the configured execution models, or `Route inactive` with the reason when Route cannot route (for example, fewer than two usable model families). Route works as long as at least two model families are configured — with a family missing, routing degrades to the available ones. If the classifier fails on a prompt, a warning is shown and the prompt runs on the previous family. Every completed routing decision is stored in the session JSONL for audit, and manually overriding a routed model is recorded as veto feedback.
 
 For Route decisions that go through the OpenABCode Gateway, the prompt being routed (first 2,000 characters, common credential formats removed) and the routing decision are shared with OpenABCode to improve routing. File contents, tool output and model responses are never included. Turn this off with `/privacy off`; details are in the [privacy policy](https://openabcode.com/privacy).
 
 ## Customizing Route Rules
 
 Route rules, heuristic keywords, file extension mappings, project markers, and the default provider can all be customized in `~/.openabcode/agent/settings.json` (global) or `.openabcode/settings.json` (project-level). When a field is set, it fully replaces the corresponding built-in default.
+
+`rules` are the instructions the classifier model follows. `keywords`, `fileExtensions` and `projectMarkers` never pick a family on their own: when they point to a different family than the current one, they make Route ask the classifier again.
 
 ```json
 {
