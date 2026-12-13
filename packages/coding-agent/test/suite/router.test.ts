@@ -163,6 +163,42 @@ describe("OpenABCode router", () => {
 		expect(suggestRouteFamilyModel("anthropic", models, () => true)?.id).toBe("anthropic/claude-sonnet-4.6");
 		expect(suggestRouteFamilyModel("openai", models, () => false)).toBeUndefined();
 	});
+
+	it("suggests the latest model of each family first and falls back when it is not offered", () => {
+		const models = [
+			model(OPENABCODE_PROVIDER, "claude-opus-4-8"),
+			model(OPENABCODE_PROVIDER, "claude-fable-5-2"),
+			model(OPENABCODE_PROVIDER, "gpt-5.5"),
+			model(OPENABCODE_PROVIDER, "gpt-6.3-astra"),
+			model(OPENABCODE_PROVIDER, "gemini-3.1-pro-preview"),
+			model(OPENABCODE_PROVIDER, "gemini-4-carbon"),
+			model(OPENABCODE_PROVIDER, "gemini-3.1-flash-lite"),
+		];
+		expect(suggestRouteFamilyModel("anthropic", models, () => true)?.id).toBe("claude-fable-5-2");
+		expect(suggestRouteFamilyModel("openai", models, () => true)?.id).toBe("gpt-6.3-astra");
+		expect(suggestRouteFamilyModel("google", models, () => true)?.id).toBe("gemini-4-carbon");
+		expect(suggestRouteClassifierModel(models, () => true)?.id).toBe("gemini-3.1-flash-lite");
+
+		// OpenRouter spells the Claude id with a dot.
+		expect(
+			suggestRouteFamilyModel(
+				"anthropic",
+				[model("openrouter", "anthropic/claude-opus-4.8"), model("openrouter", "anthropic/claude-fable-5.2")],
+				() => true,
+			)?.id,
+		).toBe("anthropic/claude-fable-5.2");
+
+		// Providers without the latest model keep the previous defaults.
+		const older = models.filter((m) => !["claude-fable-5-2", "gpt-6.3-astra", "gemini-4-carbon"].includes(m.id));
+		expect(suggestRouteFamilyModel("anthropic", older, () => true)?.id).toBe("claude-opus-4-8");
+		expect(suggestRouteFamilyModel("openai", older, () => true)?.id).toBe("gpt-5.5");
+		expect(suggestRouteFamilyModel("google", older, () => true)?.id).toBe("gemini-3.1-pro-preview");
+
+		// The gateway's built-in list offers the defaults even before its model sync has run.
+		for (const id of ["claude-fable-5-2", "gpt-6.3-astra", "gemini-4-carbon", "gemini-3.1-flash-lite"]) {
+			expect(OPENABCODE_HOSTED_UPSTREAM[id]).toBeDefined();
+		}
+	});
 });
 
 describe("OpenABCode heuristic router", () => {

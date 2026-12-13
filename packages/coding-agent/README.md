@@ -175,7 +175,7 @@ Configure Route in the TUI:
 
 1. Run `/login` and configure the providers you want to use.
 2. Run `/route` to open the Route configuration dashboard (or run `/route on` directly).
-   - Authenticated family slots (**Claude**, **ChatGPT**, **Gemini**) and the **Classifier model** are automatically pre-populated with smart defaults when available.
+   - Unconfigured family slots (**Claude**, **ChatGPT**, **Gemini**) and the **Classifier model** show suggested models when available. They are saved once you confirm them while enabling Route, or when you pick a model yourself.
    - Select any family row in `/route` to customize its execution model (filtered to that family only), or select **Classifier model** to change the task classifier.
    - Select `on` to enable automatic task routing, or `off` to use a single fixed model. You can also run `/route on`, `/route off`, or `/route status` directly.
 
@@ -187,7 +187,7 @@ When Route is on, the footer shows the configured execution models:
 Route · gpt-5.5 · gemini-3.5-flash · claude-opus-4-8
 ```
 
-These are the available Route choices, not the latest classification result. Every completed classification is persisted in the session JSONL as an `openabcode-routing` entry with the routing method (sticky or classifier), the heuristic signals that triggered a re-classification, selected family, execution model, previous model, and timestamp. Manually switching to a different family right after an auto-routed turn is recorded as an `openabcode-routing-feedback` entry, and Route resumes from that family when re-enabled.
+These are the available Route choices, not the latest classification result. Every completed classification is persisted in the session JSONL as an `openabcode-routing` entry with the routing method (sticky, classifier, or fallback when the classifier failed), the heuristic signals that triggered a re-classification, selected family, execution model, previous model, and timestamp. Manually switching to a different family right after an auto-routed turn is recorded as an `openabcode-routing-feedback` entry, and Route resumes from that family when re-enabled.
 
 Route can use direct providers, OpenRouter, or the OpenABCode Gateway. For example, `openabcode/gemini-3.1-flash-lite` is registered locally under the `openabcode` provider and routed by the gateway to Google's upstream provider.
 

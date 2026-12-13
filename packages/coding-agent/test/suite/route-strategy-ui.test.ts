@@ -52,13 +52,14 @@ async function createContext(strategy?: RouterStrategy) {
 		showRouteSelector: vi.fn(async (_title?: string, _selectedValue?: string) => {}),
 		showRouteStatusSummary: vi.fn(async () => {}),
 		enableRouteIfConfigured: vi.fn(async () => {}),
-		ensureSmartRouteDefaults: async () => ({
+		resolveRouteSetup: async () => ({
 			candidates: harness.models,
 			classifier: harness.getModel(),
+			classifierSuggested: false,
 			families: {},
 			configuredSlots: [],
+			suggestedSlots: [],
 			missingSlots: ["openai", "google", "anthropic"],
-			selectableMissingSlots: [],
 		}),
 	};
 }

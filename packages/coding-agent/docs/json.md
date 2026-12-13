@@ -17,10 +17,11 @@ type AgentSessionEvent =
   | { type: "compaction_start"; reason: "manual" | "threshold" | "overflow" }
   | { type: "compaction_end"; reason: "manual" | "threshold" | "overflow"; result: CompactionResult | undefined; aborted: boolean; willRetry: boolean; errorMessage?: string }
   | { type: "auto_retry_start"; attempt: number; maxAttempts: number; delayMs: number; errorMessage: string }
-  | { type: "auto_retry_end"; success: boolean; attempt: number; finalError?: string };
+  | { type: "auto_retry_end"; success: boolean; attempt: number; finalError?: string }
+  | { type: "route_classifier_failed"; errorMessage: string; fallbackProvider?: "openai" | "google" | "anthropic" };
 ```
 
-`queue_update` emits the full pending steering and follow-up queues whenever they change. `compaction_start` and `compaction_end` cover both manual and automatic compaction.
+`queue_update` emits the full pending steering and follow-up queues whenever they change. `compaction_start` and `compaction_end` cover both manual and automatic compaction. `route_classifier_failed` is emitted when Route mode could not classify a prompt; `fallbackProvider` is the family used instead and is absent when routing was skipped.
 
 Base events from [`AgentEvent`](https://github.com/matrixmapai/openabcode/blob/main/packages/agent/src/types.ts#L179):
 

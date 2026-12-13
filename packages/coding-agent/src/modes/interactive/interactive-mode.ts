@@ -187,6 +187,23 @@ const ROUTE_FAMILY_ROLES: Record<ProviderChoice, string> = {
 
 const ROUTE_DASHBOARD_SLOTS: readonly ProviderChoice[] = ["anthropic", "openai", "google"];
 
+/** The models Route would use, as resolved from settings plus suggestions for unconfigured slots. */
+interface RouteSetup {
+	candidates: Model<any>[];
+	/** The saved classifier, or a suggestion that has not been saved yet. */
+	classifier?: Model<any>;
+	/** True when `classifier` is an unsaved suggestion. */
+	classifierSuggested: boolean;
+	/** Model per family: the saved one, or a suggestion that has not been saved yet. */
+	families: Partial<Record<ProviderChoice, Model<any>>>;
+	/** Families with a model, saved or suggested. */
+	configuredSlots: ProviderChoice[];
+	/** Families whose model is an unsaved suggestion. */
+	suggestedSlots: ProviderChoice[];
+	/** Families with no usable model. */
+	missingSlots: ProviderChoice[];
+}
+
 const ROUTE_STRATEGY_OPTIONS: Record<RouterStrategy, { label: string; description: string }> = {
 	hybrid: {
 		label: "Hybrid",
@@ -2986,6 +3003,14 @@ export class InteractiveMode {
 				this.updateEditorBorderColor();
 				break;
 
+			case "route_classifier_failed":
+				this.showWarning(
+					event.fallbackProvider
+						? `Route could not classify this task (${event.errorMessage}). Using ${ROUTE_MODEL_LABELS[event.fallbackProvider]} instead. Check the classifier with /route.`
+						: `Route could not classify this task (${event.errorMessage}). Routing was skipped. Check the classifier with /route.`,
+				);
+				break;
+
 			case "message_start":
 				if (event.message.role === "custom") {
 					this.addMessageToChat(event.message);
@@ -5288,6 +5313,7 @@ export class InteractiveMode {
 				void this.maybeWarnAboutAnthropicSubscriptionAuth();
 			}
 		}
+		await this.offerRouteAfterLogin();
 	}
 
 	private showBedrockSetupDialog(providerId: string, providerName: string): void {
@@ -5819,11 +5845,7 @@ export class InteractiveMode {
 			return;
 		}
 		if (normalized === "off") {
-			if (this.session.model) {
-				await this.session.setFixedModelAndDisableRouter(this.session.model);
-				this.footer.invalidate();
-				this.showStatus(`Route off · ${this.session.model.id} [${this.session.model.provider}]`);
-			} else {
+			if (!(await this.disableRouteWithCurrentModel())) {
 				await this.showFixedModelFlow(() => void this.showRouteSelector());
 			}
 			return;
@@ -5833,6 +5855,26 @@ export class InteractiveMode {
 			return;
 		}
 		this.showError("Usage: /route [on|off|status|strategy [hybrid|classifier-only]]");
+	}
+
+	/** Turn Route off and keep using the current model. Returns false when there is no current model. */
+	private async disableRouteWithCurrentModel(): Promise<boolean> {
+		const model = this.session.model;
+		if (!model) return false;
+		await this.session.setFixedModelAndDisableRouter(model);
+		this.footer.invalidate();
+		this.showStatus(`Route off · ${model.id} [${model.provider}]`);
+		return true;
+	}
+
+	/**
+	 * Leaving Route setup with Esc means "not now": keep the fixed model and stop
+	 * reopening setup on every start and login.
+	 */
+	private dismissRouteSetup(): void {
+		if (this.settingsManager.getRouterSetupCompleted()) return;
+		this.settingsManager.setRouterEnabledAndSetupCompleted(false);
+		this.showStatus("Route is off. Run /route anytime to turn it on.");
 	}
 
 	private applyRouteStrategy(strategy: RouterStrategy): void {
@@ -5873,31 +5915,27 @@ export class InteractiveMode {
 		return candidates.find((model) => model.provider === provider && model.id === id);
 	}
 
-	private async ensureSmartRouteDefaults(existingCandidates?: Model<any>[]): Promise<{
-		candidates: Model<any>[];
-		classifier?: Model<any>;
-		families: Partial<Record<ProviderChoice, Model<any>>>;
-		configuredSlots: ProviderChoice[];
-		missingSlots: ProviderChoice[];
-		selectableMissingSlots: ProviderChoice[];
-	}> {
+	/**
+	 * Work out which models Route would use, without saving anything. Slots the
+	 * user has not configured get a suggested model; suggestions are only
+	 * written to settings by saveSuggestedRouteSetup once the user confirms.
+	 */
+	private async resolveRouteSetup(existingCandidates?: Model<any>[]): Promise<RouteSetup> {
 		const candidates = existingCandidates ?? (await this.getModelCandidates());
 		const hasAuth = (model: Model<any>) => this.session.modelRegistry.hasConfiguredAuth(model);
 
 		let classifier = this.resolveRouteCandidate(this.settingsManager.getRouterClassifierModel(), candidates);
+		let classifierSuggested = false;
 		if (!classifier) {
-			const suggested = suggestRouteClassifierModel(candidates, hasAuth);
-			if (suggested) {
-				classifier = suggested;
-				this.settingsManager.setRouterClassifierModel(suggested.provider, suggested.id);
-			}
+			classifier = suggestRouteClassifierModel(candidates, hasAuth);
+			classifierSuggested = classifier !== undefined;
 		}
 
 		const configured = this.settingsManager.getRouterModels();
 		const families: Partial<Record<ProviderChoice, Model<any>>> = {};
 		const configuredSlots: ProviderChoice[] = [];
+		const suggestedSlots: ProviderChoice[] = [];
 		const missingSlots: ProviderChoice[] = [];
-		const selectableMissingSlots: ProviderChoice[] = [];
 
 		for (const slot of ROUTE_DASHBOARD_SLOTS) {
 			const existing = this.resolveRouteCandidate(configured[slot], candidates);
@@ -5909,41 +5947,42 @@ export class InteractiveMode {
 			const suggested = suggestRouteFamilyModel(slot, candidates, hasAuth);
 			if (suggested) {
 				families[slot] = suggested;
-				this.settingsManager.setRouterModel(slot, `${suggested.provider}/${suggested.id}`);
 				configuredSlots.push(slot);
+				suggestedSlots.push(slot);
 				continue;
 			}
 			missingSlots.push(slot);
-			if (candidates.some((model) => routeProviderOf(model) === slot)) {
-				selectableMissingSlots.push(slot);
-			}
 		}
 
-		return {
-			candidates,
-			classifier,
-			families,
-			configuredSlots,
-			missingSlots,
-			selectableMissingSlots,
-		};
+		return { candidates, classifier, classifierSuggested, families, configuredSlots, suggestedSlots, missingSlots };
+	}
+
+	/** Save the suggested (not yet configured) models of a resolved Route setup to settings. */
+	private saveSuggestedRouteSetup(setup: RouteSetup): void {
+		if (setup.classifierSuggested && setup.classifier) {
+			this.settingsManager.setRouterClassifierModel(setup.classifier.provider, setup.classifier.id);
+		}
+		for (const slot of setup.suggestedSlots) {
+			const model = setup.families[slot];
+			if (model) this.settingsManager.setRouterModel(slot, `${model.provider}/${model.id}`);
+		}
 	}
 
 	private async showRouteStatusSummary(): Promise<void> {
-		const resolved = await this.ensureSmartRouteDefaults();
-		const modeLabel =
-			this.session.routeMode === "auto"
-				? resolved.missingSlots.length > 0
-					? "ON (degraded)"
-					: "ON"
-				: "OFF (fixed model)";
-		const slotSummaries = ROUTE_DASHBOARD_SLOTS.map((slot) => {
-			const model = resolved.families[slot];
-			return `${ROUTE_MODEL_LABELS[slot]}: ${model ? `${model.id} [${model.provider}]` : "not configured"}`;
-		});
-		const classifierLabel = resolved.classifier
-			? `${resolved.classifier.id} [${resolved.classifier.provider}]`
-			: "not configured";
+		const resolved = await this.resolveRouteSetup();
+		const describe = (model: Model<any> | undefined, suggested: boolean) => {
+			if (!model) return "not configured";
+			const label = `${model.id} [${model.provider}]`;
+			return suggested ? `not set (suggested: ${label})` : label;
+		};
+		// Route only uses saved slots, so unsaved suggestions still count as degraded.
+		const degraded = resolved.missingSlots.length > 0 || resolved.suggestedSlots.length > 0;
+		const modeLabel = this.session.routeMode === "auto" ? (degraded ? "ON (degraded)" : "ON") : "OFF (fixed model)";
+		const slotSummaries = ROUTE_DASHBOARD_SLOTS.map(
+			(slot) =>
+				`${ROUTE_MODEL_LABELS[slot]}: ${describe(resolved.families[slot], resolved.suggestedSlots.includes(slot))}`,
+		);
+		const classifierLabel = describe(resolved.classifier, resolved.classifierSuggested);
 		const status = this.session.getRouteStatus();
 		const inactiveLabel = status.mode === "auto" && !status.active ? ` · Inactive: ${status.inactiveReason}` : "";
 		this.showStatus(
@@ -6053,7 +6092,7 @@ export class InteractiveMode {
 	}
 
 	private async showRouteSelector(title = "Route", selectedValue?: string): Promise<void> {
-		const resolved = await this.ensureSmartRouteDefaults();
+		const resolved = await this.resolveRouteSetup();
 		if (resolved.candidates.length === 0) {
 			this.showStatus("No configured providers. Opening login...");
 			void this.handleLoginCommand();
@@ -6067,9 +6106,9 @@ export class InteractiveMode {
 				value: "on",
 				label: isAuto ? "● on (active)" : "○ on",
 				description:
-					readyCount >= 2 && resolved.classifier
+					readyCount >= 2
 						? `Route each task to ChatGPT, Gemini, or Claude (${readyCount}/3 families ready)`
-						: "Route each task to ChatGPT, Gemini, or Claude (will guide setup)",
+						: `Needs at least 2 model families (${readyCount}/3 available). Add providers with /login`,
 			},
 			{
 				value: "off",
@@ -6083,19 +6122,24 @@ export class InteractiveMode {
 			},
 			...ROUTE_DASHBOARD_SLOTS.map((slot) => {
 				const model = resolved.families[slot];
+				const suggested = resolved.suggestedSlots.includes(slot);
 				return {
 					value: `family:${slot}`,
-					label: `${model ? "✓" : "!"} ${ROUTE_MODEL_LABELS[slot]} (${slot})`,
+					label: `${model ? (suggested ? "○" : "✓") : "!"} ${ROUTE_MODEL_LABELS[slot]} (${slot})`,
 					description: model
-						? `${model.id} [${model.provider}] · ${ROUTE_FAMILY_ROLES[slot]}`
-						: `Not configured · ${ROUTE_FAMILY_ROLES[slot]} (Enter to select)`,
+						? suggested
+							? `Suggested: ${model.id} [${model.provider}] · ${ROUTE_FAMILY_ROLES[slot]} (Enter to change)`
+							: `${model.id} [${model.provider}] · ${ROUTE_FAMILY_ROLES[slot]}`
+						: `No model available · ${ROUTE_FAMILY_ROLES[slot]} (add a provider with /login)`,
 				};
 			}),
 			{
 				value: "classifier",
-				label: `${resolved.classifier ? "⚙" : "!"} Classifier model`,
+				label: `${resolved.classifier ? (resolved.classifierSuggested ? "○" : "⚙") : "!"} Classifier model`,
 				description: resolved.classifier
-					? `${resolved.classifier.id} [${resolved.classifier.provider}] · Classifies tasks`
+					? resolved.classifierSuggested
+						? `Suggested: ${resolved.classifier.id} [${resolved.classifier.provider}] · Classifies tasks (Enter to change)`
+						: `${resolved.classifier.id} [${resolved.classifier.provider}] · Classifies tasks`
 					: "Not configured (Enter to select classifier)",
 			},
 		];
@@ -6113,7 +6157,12 @@ export class InteractiveMode {
 						return;
 					}
 					if (value === "off") {
-						void this.showFixedModelFlow(() => void this.showRouteSelector(title, "off"));
+						// Same as /route off while Route is on: keep the current model.
+						// When Route is already off, this row is how the fixed model is changed.
+						void (async () => {
+							if (isAuto && (await this.disableRouteWithCurrentModel())) return;
+							await this.showFixedModelFlow(() => void this.showRouteSelector(title, "off"));
+						})();
 						return;
 					}
 					if (value === "strategy") {
@@ -6129,15 +6178,79 @@ export class InteractiveMode {
 						void this.showRouteFamilyModelSelector(slot, () => void this.showRouteSelector(title, value));
 					}
 				},
-				done,
+				() => {
+					done();
+					this.dismissRouteSetup();
+				},
 				"Enter to toggle or customize slot · Esc to close",
 			);
 			return { component: selector, focus: selector.getSelectList() };
 		});
 	}
 
-	private async enableRouteIfConfigured(): Promise<void> {
-		const resolved = await this.ensureSmartRouteDefaults();
+	/**
+	 * Send one real request to the Route classifier before turning Route on. A
+	 * saved credential is not proof it works, and a broken classifier would
+	 * otherwise only show up as every task falling back to one family.
+	 */
+	private async verifyRouteClassifier(): Promise<boolean> {
+		this.showStatus("Checking Route classifier...");
+		const check = await this.session.checkRouteClassifier();
+		if (check.ok) return true;
+		const modelLabel = check.model ? ` (${check.model.id} [${check.model.provider}])` : "";
+		this.showError(`Route classifier check failed${modelLabel}: ${check.error}`);
+		this.showStatus(
+			this.session.routeMode === "auto"
+				? "Route stays on, but tasks are not being classified. Pick another classifier in /route or fix its credentials with /login."
+				: "Route not enabled. Pick another classifier in /route or fix its credentials with /login, then run /route on.",
+		);
+		return false;
+	}
+
+	/**
+	 * Show the models Route is about to use and let the user confirm them.
+	 * Shown when enabling would otherwise save suggested models unseen.
+	 */
+	private showRouteConfirmation(setup: RouteSetup): void {
+		const describe = (model: Model<any> | undefined, suggested: boolean) =>
+			model ? `${model.id} [${model.provider}]${suggested ? " (suggested)" : ""}` : "not available";
+		const lines = [
+			...ROUTE_DASHBOARD_SLOTS.map(
+				(slot) =>
+					`${ROUTE_MODEL_LABELS[slot]} · ${ROUTE_FAMILY_ROLES[slot]}: ${describe(setup.families[slot], setup.suggestedSlots.includes(slot))}`,
+			),
+			`Classifier: ${describe(setup.classifier, setup.classifierSuggested)}`,
+		];
+		this.showSelector((done) => {
+			const selector = new ChoiceSelectorComponent(
+				"Route · Confirm models",
+				[
+					{ value: "enable", label: "Enable Route", description: "Save the suggested models and turn Route on" },
+					{ value: "customize", label: "Choose models", description: "Pick different models in /route first" },
+				],
+				"enable",
+				(value) => {
+					done();
+					if (value === "enable") void this.enableRouteIfConfigured(true);
+					else void this.showRouteSelector();
+				},
+				() => {
+					done();
+					this.dismissRouteSetup();
+					this.ui.requestRender();
+				},
+				lines.join("\n"),
+			);
+			return { component: selector, focus: selector.getSelectList() };
+		});
+	}
+
+	/**
+	 * Turn Route on. Suggested models are saved only after the user has seen
+	 * them: `confirmed` is set when coming back from the confirmation screen.
+	 */
+	private async enableRouteIfConfigured(confirmed = false): Promise<void> {
+		const resolved = await this.resolveRouteSetup();
 		if (resolved.candidates.length === 0) {
 			this.session.setRouteMode("manual");
 			this.settingsManager.setRouterEnabledAndSetupCompleted(false);
@@ -6147,51 +6260,57 @@ export class InteractiveMode {
 			return;
 		}
 
-		if (!resolved.classifier) {
-			await this.showRouteClassifierSelector(
-				() => void this.enableRouteIfConfigured(),
-				"Route setup · Select task classifier model",
-			);
-			return;
-		}
-
-		if (resolved.configuredSlots.length < 2 && resolved.selectableMissingSlots.length > 0) {
-			const nextSlot = resolved.selectableMissingSlots[0]!;
-			await this.showRouteFamilyModelSelector(
-				nextSlot,
-				() => void this.enableRouteIfConfigured(),
-				`Route setup · Select ${ROUTE_MODEL_LABELS[nextSlot]} model (${ROUTE_FAMILY_ROLES[nextSlot]})`,
-			);
-			return;
-		}
-
-		if (resolved.missingSlots.length === 0) {
-			this.session.setRouteMode("auto");
-			this.settingsManager.setRouterEnabledAndSetupCompleted(true);
+		if (resolved.configuredSlots.length < 2) {
+			this.session.setRouteMode("manual");
+			this.settingsManager.setRouterEnabledAndSetupCompleted(false);
 			this.footer.invalidate();
-			this.showStatus("Route on");
+			this.showWarning(
+				`Route requires at least 2 model families (missing: ${resolved.missingSlots.map((slot) => ROUTE_MODEL_LABELS[slot]).join(", ")}). Configure providers with /login.`,
+			);
+			this.showStatus("Route off");
 			return;
 		}
 
+		if (!confirmed && (resolved.classifierSuggested || resolved.suggestedSlots.length > 0)) {
+			this.showRouteConfirmation(resolved);
+			return;
+		}
+
+		this.saveSuggestedRouteSetup(resolved);
+		if (!(await this.verifyRouteClassifier())) return;
+		this.session.setRouteMode("auto");
+		this.settingsManager.setRouterEnabledAndSetupCompleted(true);
+		this.footer.invalidate();
 		// Two configured families are enough: routing degrades to the available set.
-		if (resolved.configuredSlots.length >= 2) {
-			this.session.setRouteMode("auto");
-			this.settingsManager.setRouterEnabledAndSetupCompleted(true);
-			this.footer.invalidate();
+		if (resolved.missingSlots.length > 0) {
 			this.showWarning(
 				`Route is degraded, missing: ${resolved.missingSlots.map((slot) => ROUTE_MODEL_LABELS[slot]).join(", ")}. Configure via /route.`,
 			);
 			this.showStatus("Route on (degraded)");
 			return;
 		}
+		this.showStatus("Route on");
+	}
 
-		this.session.setRouteMode("manual");
-		this.settingsManager.setRouterEnabledAndSetupCompleted(false);
-		this.footer.invalidate();
-		this.showWarning(
-			`Route requires at least 2 model families (missing: ${resolved.missingSlots.map((slot) => ROUTE_MODEL_LABELS[slot]).join(", ")}). Configure providers with /login.`,
+	/**
+	 * Connect a finished login to Route: continue first-run setup, or point out
+	 * families that Route could use now but has no saved model for.
+	 */
+	private async offerRouteAfterLogin(): Promise<void> {
+		if (!this.settingsManager.getRouterSetupCompleted()) {
+			await this.showRouteSelector("Route setup");
+			return;
+		}
+		if (this.session.routeMode !== "auto") return;
+		const resolved = await this.resolveRouteSetup();
+		if (resolved.suggestedSlots.length === 0) return;
+		const labels = resolved.suggestedSlots.map((slot) => ROUTE_MODEL_LABELS[slot]).join(", ");
+		// Added as its own line: showStatus would replace the login confirmation above it.
+		this.chatContainer.addChild(new Spacer(1));
+		this.chatContainer.addChild(
+			new Text(theme.fg("dim", `Route can now also use ${labels}. Run /route on to review and add.`), 1, 0),
 		);
-		this.showStatus("Route off");
+		this.ui.requestRender();
 	}
 
 	private handleNameCommand(text: string): void {

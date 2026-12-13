@@ -44,11 +44,13 @@ export interface RouteSignal {
 }
 
 /**
- * How a routing decision was made: sticky reuse or LLM classifier. "heuristic"
- * is no longer produced (heuristics only trigger re-classification) and is kept
- * for session entries written by older versions.
+ * How a routing decision was made: sticky reuse, LLM classifier, or "fallback"
+ * when the classifier was asked but failed (the family is then the previous
+ * choice or the default, not a classification). "heuristic" is no longer
+ * produced (heuristics only trigger re-classification) and is kept for session
+ * entries written by older versions.
  */
-export type RoutingMethod = "heuristic" | "sticky" | "classifier";
+export type RoutingMethod = "heuristic" | "sticky" | "classifier" | "fallback";
 
 export interface RoutingDecision {
 	id: string;
@@ -66,6 +68,8 @@ export interface RoutingDecision {
 	matchedSignals?: string[];
 	/** The model used for LLM classification. Absent for heuristic and sticky decisions. */
 	classifierModel?: { provider: string; id: string };
+	/** Why the classifier produced no usable answer. Only present when method is "fallback". */
+	classifierError?: string;
 	model: { provider: string; id: string };
 	previousModel?: { provider: string; id: string };
 	timestamp: number;
@@ -354,6 +358,21 @@ export function classifyProviderHeuristic(
 // --- LLM Classifier ---
 
 const CLASSIFIER_TIMEOUT_MS = 60_000;
+/**
+ * Output budget for the one-word answer. Models that reason by default spend
+ * output tokens on thinking first, so a tight cap leaves them with no text.
+ */
+const CLASSIFIER_MAX_TOKENS = 1024;
+
+/** Why a classifier call did not yield a usable answer. */
+export type ClassifierFailureReason = "error" | "timeout" | "invalid-output";
+
+export interface ClassifierResult {
+	/** The classifier's answer, or the fallback family when `failure` is set. */
+	choice: ProviderChoice;
+	/** Present when the classifier produced no usable answer. */
+	failure?: { reason: ClassifierFailureReason; message: string };
+}
 
 function isProviderChoice(value: string): value is ProviderChoice {
 	return ROUTE_PROVIDER_CHOICES.some((provider) => provider === value);
@@ -389,23 +408,35 @@ Return ONLY one of: ${choices.map((provider) => `"${provider}"`).join(", ")}`;
 
 /**
  * Use the configured classifier model to choose the best provider for this task.
- * Only families in `allowed` are offered; falls back to the default family (or
- * the first allowed one) on any failure, timeout, or out-of-set answer.
+ * Only families in `allowed` are offered. On any failure, timeout, or out-of-set
+ * answer the result carries the default family (or the first allowed one) as
+ * `choice` together with a `failure` describing what went wrong.
  */
-export async function classifyProvider(
+export async function classifyProviderDetailed(
 	model: Model<Api>,
 	input: RouteSignal,
 	options: SimpleStreamOptions,
 	config?: RouterConfig,
 	allowed?: readonly ProviderChoice[],
-): Promise<ProviderChoice> {
+	timeoutMs: number = CLASSIFIER_TIMEOUT_MS,
+): Promise<ClassifierResult> {
 	const choices = allowed && allowed.length > 0 ? allowed : ROUTE_PROVIDER_CHOICES;
 	const defaultProvider = fallbackChoice(choices, config);
 	const fileNames = (input.fileNames ?? []).filter(Boolean);
 	const projectFiles = input.projectFiles ?? [];
 	const recentContext = (input.recentContext ?? []).filter(Boolean);
 	const controller = new AbortController();
-	const timeout = setTimeout(() => controller.abort(), CLASSIFIER_TIMEOUT_MS);
+	let timedOut = false;
+	const timeout = setTimeout(() => {
+		timedOut = true;
+		controller.abort();
+	}, timeoutMs);
+	const failed = (reason: ClassifierFailureReason, message: string): ClassifierResult => ({
+		choice: defaultProvider,
+		failure: timedOut
+			? { reason: "timeout", message: `timed out after ${Math.round(timeoutMs / 1000)}s` }
+			: { reason, message },
+	});
 
 	try {
 		const response = await completeSimple(
@@ -425,10 +456,13 @@ export async function classifyProvider(
 					},
 				],
 			},
-			{ ...options, signal: controller.signal, temperature: 0, maxTokens: 16 },
+			{ ...options, signal: controller.signal, temperature: 0, maxTokens: CLASSIFIER_MAX_TOKENS },
 		);
 
-		if (response.stopReason === "error" || response.stopReason === "aborted") return defaultProvider;
+		if (response.stopReason === "error") {
+			return failed("error", response.errorMessage || "classifier request failed");
+		}
+		if (response.stopReason === "aborted") return failed("error", "classifier request was aborted");
 		const raw = response.content
 			.filter((part): part is { type: "text"; text: string } => part.type === "text")
 			.map((part) => part.text)
@@ -436,13 +470,35 @@ export async function classifyProvider(
 			.trim()
 			.toLowerCase()
 			.replace(/"/g, "");
-		if (isProviderChoice(raw) && choices.includes(raw)) return raw;
-		return defaultProvider;
-	} catch {
-		return defaultProvider;
+		if (isProviderChoice(raw) && choices.includes(raw)) return { choice: raw };
+		if (!raw) {
+			return failed(
+				"invalid-output",
+				response.stopReason === "length"
+					? "classifier hit its output limit before answering"
+					: "classifier returned no text",
+			);
+		}
+		return failed("invalid-output", `classifier returned an unexpected answer: "${raw.slice(0, 80)}"`);
+	} catch (error) {
+		return failed("error", error instanceof Error ? error.message : String(error));
 	} finally {
 		clearTimeout(timeout);
 	}
+}
+
+/**
+ * Like {@link classifyProviderDetailed}, but returns only the family and hides
+ * failures behind the fallback family.
+ */
+export async function classifyProvider(
+	model: Model<Api>,
+	input: RouteSignal,
+	options: SimpleStreamOptions,
+	config?: RouterConfig,
+	allowed?: readonly ProviderChoice[],
+): Promise<ProviderChoice> {
+	return (await classifyProviderDetailed(model, input, options, config, allowed)).choice;
 }
 
 // --- Model selection ---
@@ -515,8 +571,12 @@ const PREFERRED_CLASSIFIER_IDS: readonly string[] = [
 	"gpt-4o-mini",
 ];
 
+// The first entry of each family is the current default (the latest model of
+// that family); the rest are fallbacks for providers that do not offer it.
 const PREFERRED_FAMILY_MODEL_IDS: Record<ProviderChoice, readonly string[]> = {
 	anthropic: [
+		"claude-fable-5-2",
+		"claude-fable-5.2",
 		"claude-opus-4-8",
 		"claude-opus-4.8",
 		"claude-sonnet-4.6",
@@ -528,8 +588,9 @@ const PREFERRED_FAMILY_MODEL_IDS: Record<ProviderChoice, readonly string[]> = {
 		"claude-opus-4-6",
 		"claude-opus-4.6",
 	],
-	openai: ["gpt-5.5", "gpt-5.4", "gpt-5.3-codex", "gpt-5.2", "gpt-5.1", "gpt-5", "gpt-4.1", "gpt-4o"],
+	openai: ["gpt-6.3-astra", "gpt-5.5", "gpt-5.4", "gpt-5.3-codex", "gpt-5.2", "gpt-5.1", "gpt-5", "gpt-4.1", "gpt-4o"],
 	google: [
+		"gemini-4-carbon",
 		"gemini-3.1-pro-preview",
 		"gemini-3.5-flash",
 		"gemini-3-flash-preview",

@@ -839,6 +839,7 @@ Events are streamed to stdout as JSON lines during agent operation. Events do NO
 | `compaction_end` | Compaction completes |
 | `auto_retry_start` | Auto-retry begins (after transient error) |
 | `auto_retry_end` | Auto-retry completes (success or final failure) |
+| `route_classifier_failed` | Route mode could not classify a prompt (`errorMessage`; `fallbackProvider` is the family used instead, absent when routing was skipped) |
 | `extension_error` | Extension threw an error |
 | `mcp_status_change` | Credential-free MCP server/configuration status snapshot changed |
 

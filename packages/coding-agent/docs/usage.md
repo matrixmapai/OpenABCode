@@ -67,14 +67,19 @@ Route requires one classifier model and at least two authenticated execution fam
 
 1. Run `/login` and configure the providers you want to use.
 2. Run `/route` to open the unified Route configuration dashboard (or run `/route on` directly):
-   - **Smart defaults**: Any unconfigured family slot (**Claude**, **ChatGPT**, **Gemini**) or **Classifier model** is automatically pre-filled with a recommended authenticated model when available.
+   - **Suggested models**: Any unconfigured family slot (**Claude**, **ChatGPT**, **Gemini**) or **Classifier model** shows a suggested authenticated model when one is available. Suggestions are not saved by opening `/route` or `/route status`; they are saved when you confirm them while enabling Route, or when you pick a model for a slot yourself.
    - **Strategy**: Select **Hybrid** (default) to classify once and reuse the choice until the task appears to change, or **Classifier only** to call the classifier for every new task.
    - **Per-family customization**: Select any family slot in `/route` to open a model selector filtered specifically to that family, or select **Classifier model** to customize the task classifier.
-   - **Guided setup & activation**: Select `on` (or run `/route on`). If any required slot still needs a selection, OpenABCode walks through the remaining choices before enabling Route.
+   - **Confirmation & activation**: Select `on` (or run `/route on`). If Route would use suggested models that you have not saved yet, OpenABCode first lists the model for each family and the classifier; choose **Enable Route** to save them and continue, or **Choose models** to change them first. When every slot is already saved, Route turns on without this step.
+   - **Classifier check**: Before Route turns on, OpenABCode sends one real request to the classifier model. If it fails (invalid credentials, provider error, or no usable answer), the error is shown and Route is not enabled.
+
+After a successful `/login`, OpenABCode opens Route setup if you have not yet chosen between Route and a fixed model. If Route is already on and the new provider adds a model family that Route has no saved model for, a note points you to `/route on` to review and add it.
 
 `/route` also accepts direct subcommands: `/route on`, `/route off`, and `/route status`. Route requires the classifier plus at least two configured execution families. With one family missing, Route enables in degraded mode and routes between the available families; with fewer than two, OpenABCode keeps Route off and reports the missing configuration.
 
-Selecting `off` in `/route` opens the fixed-model flow (or `/route off` locks the current active model and disables automatic routing).
+`/route off`, and selecting `off` in `/route` while Route is on, lock the current active model and disable automatic routing. Selecting `off` in `/route` when Route is already off opens the fixed-model flow to pick a different fixed model.
+
+Until you choose between Route and a fixed model, Route setup opens on startup and after `/login`. Closing it with Esc counts as "not now": Route stays off, the current model is kept, and setup is not opened automatically again. Run `/route` whenever you want to turn it on.
 
 ### Per-Prompt Routing
 
@@ -101,7 +106,7 @@ Both strategies route at new-task boundaries only, not between tool calls or mod
 
 OpenABCode then selects the configured model for that family and switches the active agent model when needed before running the prompt through the normal agent and tool loop.
 
-The classifier request has a 60-second timeout. In either strategy, a timeout, provider error, aborted response, or invalid classifier output falls back to the default family (`anthropic` unless overridden via `router.defaultProvider`, or the first available family in degraded mode). Classifier-only does not fall back to heuristics or sticky reuse. Both strategies require an authenticated classifier and at least two configured, authenticated execution families; if these are unavailable, routing is skipped without silently changing strategy.
+The classifier request has a 60-second timeout. A timeout, provider error, aborted response, or missing or invalid classifier output is a failed classification, not a decision: OpenABCode shows a warning with the reason and runs the prompt on a fallback family. In `hybrid` the fallback is the previous family when there is one; otherwise, and always in `classifier-only`, it is the default family (`anthropic` unless overridden via `router.defaultProvider`, or the first available family in degraded mode). A failed classification is never reused: the next prompt that needs the classifier asks it again. Classifier-only does not fall back to heuristics or sticky reuse. Both strategies require an authenticated classifier and at least two configured, authenticated execution families; if these are unavailable, routing is skipped without silently changing strategy.
 
 The classifier can use a direct provider, OpenRouter, or the OpenABCode gateway. For example, `openabcode/gemini-3.1-flash-lite` is registered locally under the `openabcode` provider and routed by the gateway to the Google upstream provider.
 
@@ -113,7 +118,13 @@ When Route is on, the footer shows the configured execution models:
 Route · gpt-5.5 · gemini-3.5-flash · claude-haiku-4.8
 ```
 
-These are the available Route choices, not the result of the latest classification. Every completed classification is persisted in the session JSONL as an `openabcode-routing` custom entry, including the configured strategy (`hybrid` or `classifier-only`), routing method (`sticky` or `classifier`; sessions written by older versions may also contain `heuristic`), the heuristic signals that triggered a re-classification, classifier model (when used), selected family, execution model, previous model, and timestamp. Manually switching to a different family right after an auto-routed turn is recorded as an `openabcode-routing-feedback` entry, and hybrid Route resumes from that family when re-enabled. Classifier-only always makes a fresh classification.
+If Route is on but cannot route the next prompt, the footer says so instead and keeps showing the current model, which is the one that will be used:
+
+```text
+Route inactive · needs 2 model families (1 available) · /route
+```
+
+The model list shows the available Route choices, not the result of the latest classification. Every completed classification is persisted in the session JSONL as an `openabcode-routing` custom entry, including the configured strategy (`hybrid` or `classifier-only`), routing method (`sticky`, `classifier`, or `fallback` when the classifier failed, with the reason in `classifierError`; sessions written by older versions may also contain `heuristic`), the heuristic signals that triggered a re-classification, classifier model (when used), selected family, execution model, previous model, and timestamp. Manually switching to a different family right after an auto-routed turn is recorded as an `openabcode-routing-feedback` entry, and hybrid Route resumes from that family when re-enabled. Classifier-only always makes a fresh classification.
 
 To inspect recent routing decisions:
 

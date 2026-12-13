@@ -110,7 +110,7 @@ describe("AgentSession Route strategies", () => {
 				const prompt = getMessageText(context.messages[0]);
 				expect(prompt).toContain("pubspec.yaml");
 				expect(prompt).toContain("Earlier request");
-				expect(options).toMatchObject({ temperature: 0, maxTokens: 16 });
+				expect(options).toMatchObject({ temperature: 0, maxTokens: 1024 });
 				return fauxAssistantMessage("anthropic");
 			},
 			fauxAssistantMessage("openai"),
@@ -289,7 +289,7 @@ describe("AgentSession Route strategies", () => {
 		expect(harness.faux.state.callCount).toBe(2);
 	});
 
-	it.each(["invalid", "error", "aborted", "throw"])(
+	it.each(["invalid", "empty", "error", "aborted", "throw"])(
 		"uses default-family fallback on %s, never heuristics or sticky",
 		async (failure) => {
 			const harness = await createRouteHarness({ strategy: "classifier-only" });
@@ -299,17 +299,106 @@ describe("AgentSession Route strategies", () => {
 				() => {
 					if (failure === "throw") throw new Error("Faux classifier failure");
 					if (failure === "invalid") return fauxAssistantMessage("not-a-family");
+					if (failure === "empty") return fauxAssistantMessage("", { stopReason: "length" });
 					return fauxAssistantMessage("", { stopReason: failure === "error" ? "error" : "aborted" });
 				},
 			]);
 			await routeTask(harness, "continue with this task");
+			expect(harness.eventsOfType("route_classifier_failed")).toEqual([]);
 			await routeTask(harness, "Flutter Android screen");
 			expect(harness.session.model?.provider).toBe("anthropic");
 			expect(harness.faux.state.callCount).toBe(2);
 			expect(heuristic).not.toHaveBeenCalled();
-			expect(decisions(harness).at(-1)?.method).toBe("classifier");
+			// A failed classification is recorded and surfaced as a fallback, not as a decision.
+			const last = decisions(harness).at(-1);
+			expect(last).toMatchObject({ method: "fallback", provider: "anthropic" });
+			expect(last?.classifierError).toBeTruthy();
+			expect(harness.eventsOfType("route_classifier_failed")).toEqual([
+				{ type: "route_classifier_failed", errorMessage: last?.classifierError, fallbackProvider: "anthropic" },
+			]);
 		},
 	);
+
+	it("keeps the previous family when a hybrid re-classification fails and retries on the next task", async () => {
+		const harness = await createRouteHarness();
+		harness.setResponses([fauxAssistantMessage("google")]);
+		await routeTask(harness, "Flutter Android screen");
+		expect(harness.session.model?.provider).toBe("google");
+
+		// A high-confidence dissent asks the classifier, which fails.
+		harness.setResponses([fauxAssistantMessage("", { stopReason: "error", errorMessage: "403: bad token" })]);
+		await routeTask(harness, "write unit tests and wire up the ci/cd pipeline");
+		expect(harness.session.model?.provider).toBe("google");
+		expect(decisions(harness).at(-1)).toMatchObject({
+			method: "fallback",
+			provider: "google",
+			classifierError: "403: bad token",
+		});
+		expect(harness.eventsOfType("route_classifier_failed")).toEqual([
+			{ type: "route_classifier_failed", errorMessage: "403: bad token", fallbackProvider: "google" },
+		]);
+
+		// The failure did not settle anything: the same dissent asks again.
+		harness.setResponses([fauxAssistantMessage("openai")]);
+		await routeTask(harness, "write unit tests and wire up the ci/cd pipeline");
+		expect(harness.session.model?.provider).toBe("openai");
+		expect(decisions(harness).map((decision) => decision.method)).toEqual(["classifier", "fallback", "classifier"]);
+		expect(harness.faux.state.callCount).toBe(3);
+	});
+
+	it("does not make a failed first classification sticky", async () => {
+		const harness = await createRouteHarness();
+		harness.setResponses([fauxAssistantMessage("", { stopReason: "error", errorMessage: "503" })]);
+		await routeTask(harness, "continue with this task");
+		expect(harness.session.model?.provider).toBe("anthropic");
+
+		harness.setResponses([fauxAssistantMessage("google")]);
+		await routeTask(harness, "continue with this task");
+		expect(harness.session.model?.provider).toBe("google");
+		expect(decisions(harness).map((decision) => decision.method)).toEqual(["fallback", "classifier"]);
+	});
+
+	it("reports a skipped task when classifier credentials cannot be resolved", async () => {
+		const harness = await createRouteHarness();
+		vi.spyOn(harness.session.modelRegistry, "getApiKeyAndHeaders").mockResolvedValue({
+			ok: false,
+			error: "Faux authentication failed",
+		});
+		await routeTask(harness, "continue with this task");
+		expect(decisions(harness)).toEqual([]);
+		expect(harness.eventsOfType("route_classifier_failed")).toEqual([
+			{ type: "route_classifier_failed", errorMessage: "Faux authentication failed" },
+		]);
+	});
+
+	it("checks the classifier with one real request", async () => {
+		const harness = await createRouteHarness();
+		const model = { provider: harness.getModel().provider, id: "classifier" };
+
+		harness.setResponses([fauxAssistantMessage("anthropic")]);
+		expect(await harness.session.checkRouteClassifier()).toMatchObject({ ok: true, model });
+
+		harness.setResponses([fauxAssistantMessage("", { stopReason: "error", errorMessage: "403: bad token" })]);
+		expect(await harness.session.checkRouteClassifier()).toEqual({ ok: false, model, error: "403: bad token" });
+
+		harness.setResponses([fauxAssistantMessage("", { stopReason: "length" })]);
+		expect(await harness.session.checkRouteClassifier()).toEqual({
+			ok: false,
+			model,
+			error: "classifier hit its output limit before answering",
+		});
+
+		// The check is not a routing decision and leaves the session untouched.
+		expect(harness.faux.state.callCount).toBe(3);
+		expect(decisions(harness)).toEqual([]);
+		expect(harness.session.model?.id).toBe("classifier");
+
+		harness.settingsManager.setRouterClassifierModel("faux", "missing");
+		expect(await harness.session.checkRouteClassifier()).toEqual({
+			ok: false,
+			error: "no authenticated classifier model is configured",
+		});
+	});
 
 	it("times out after 60 seconds and uses the configured default", async () => {
 		const harness = await createRouteHarness({ strategy: "classifier-only" });
@@ -336,7 +425,11 @@ describe("AgentSession Route strategies", () => {
 		await vi.advanceTimersByTimeAsync(60_000);
 		await task;
 		expect(harness.session.model?.provider).toBe("openai");
-		expect(decisions(harness).at(-1)).toMatchObject({ strategy: "classifier-only", method: "classifier" });
+		expect(decisions(harness).at(-1)).toMatchObject({
+			strategy: "classifier-only",
+			method: "fallback",
+			classifierError: "timed out after 60s",
+		});
 	});
 
 	it("classifies only among available families and falls back when the default is unavailable", async () => {
