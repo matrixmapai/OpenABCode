@@ -23,7 +23,7 @@
   </a>
 </p>
 
-With [Route mode](#route-mode) on, each prompt is classified before the turn and handed to your configured model for that family, which then works through the same local tools. The routing rules are customizable. Use the [OpenABCode Gateway](https://openabcode.com) (one API key for ChatGPT, Claude, and Gemini models) or bring your own provider keys and subscriptions.
+With [Route mode](#route-mode) on, each prompt is routed before the turn to your configured model for the family it belongs to, which then works through the same local tools. The routing rules are customizable. Use the [OpenABCode Gateway](https://openabcode.com) (one API key for ChatGPT, Claude, and Gemini models) or bring your own provider keys and subscriptions.
 
 Adapt openabcode to your workflows, not the other way around, without having to fork and modify openabcode internals. Extend it with TypeScript [Extensions](#extensions), [Skills](#skills), [Prompt Templates](#prompt-templates), and [Themes](#themes). Put your extensions, skills, prompt templates, and themes in [OpenABCode Packages](#openabcode-packages) and share them with others via npm or git.
 
@@ -159,7 +159,9 @@ See [docs/providers.md](docs/providers.md) for detailed setup instructions.
 
 ## Route Mode
 
-Route mode classifies each non-empty prompt before the main agent turn and selects one configured execution model from the ChatGPT (OpenAI), Gemini (Google), or Claude (Anthropic) family. The selected model then runs the normal agent and tool loop.
+Route mode picks one configured execution model from the ChatGPT (OpenAI), Gemini (Google), or Claude (Anthropic) family before each new prompt. The selected model then runs the normal agent and tool loop.
+
+Only the classifier model picks a family. With the default `hybrid` strategy it classifies the first prompt, and its choice is reused until keywords or project files point to a different family or ten prompts have passed, when the classifier is asked again. The `classifier-only` strategy (`/route strategy classifier-only`) classifies every prompt.
 
 Default rules:
 
@@ -169,7 +171,7 @@ Default rules:
 | ChatGPT | Code review, testing, algorithms, data analysis, scripting, CI/CD pipelines |
 | Claude | Everything else: writing, editing, and debugging code, architecture, refactoring, migrations, UI |
 
-Rules, keywords, file extension and project marker mappings, and the default family can be overridden under `router` in `~/.openabcode/agent/settings.json` or `.openabcode/settings.json` (see [docs/usage.md#route-mode](docs/usage.md#route-mode)).
+Rules, keywords, file extension and project marker mappings, and the default family can be overridden under `router` in `~/.openabcode/agent/settings.json` or `.openabcode/settings.json` (see [docs/usage.md#route-mode](docs/usage.md#route-mode)). Rules are the classifier's instructions; keywords and file mappings only decide when to ask the classifier again.
 
 Configure Route in the TUI:
 
@@ -178,16 +180,19 @@ Configure Route in the TUI:
    - Unconfigured family slots (**Claude**, **ChatGPT**, **Gemini**) and the **Classifier model** show suggested models when available. They are saved once you confirm them while enabling Route, or when you pick a model yourself.
    - Select any family row in `/route` to customize its execution model (filtered to that family only), or select **Classifier model** to change the task classifier.
    - Select `on` to enable automatic task routing, or `off` to use a single fixed model. You can also run `/route on`, `/route off`, or `/route status` directly.
+   - When you enable Route, OpenABCode lists the models it is about to use if any of them is still a suggestion, and sends one test request to the classifier. If the classifier does not answer, Route stays off and the error is shown.
 
 At least two configured families are required. With one family missing, Route enables in degraded mode and routes between the available families only.
 
 When Route is on, the footer shows the configured execution models:
 
 ```text
-Route · gpt-5.5 · gemini-3.5-flash · claude-opus-4-8
+Route · gpt-6.3-astra · gemini-4-carbon · claude-fable-5-2
 ```
 
-These are the available Route choices, not the latest classification result. Every completed classification is persisted in the session JSONL as an `openabcode-routing` entry with the routing method (sticky, classifier, or fallback when the classifier failed), the heuristic signals that triggered a re-classification, selected family, execution model, previous model, and timestamp. Manually switching to a different family right after an auto-routed turn is recorded as an `openabcode-routing-feedback` entry, and Route resumes from that family when re-enabled.
+If Route is on but cannot route (for example, fewer than two usable families), the footer shows `Route inactive` with the reason and the current model instead. If the classifier fails on a prompt, a warning is shown and the prompt runs on the previous family (or the default one).
+
+The footer lists the available Route choices, not the latest classification result. Every completed classification is persisted in the session JSONL as an `openabcode-routing` entry with the routing method (sticky, classifier, or fallback when the classifier failed), the heuristic signals that triggered a re-classification, selected family, execution model, previous model, and timestamp. Manually switching to a different family right after an auto-routed turn is recorded as an `openabcode-routing-feedback` entry, and Route resumes from that family when re-enabled.
 
 Route can use direct providers, OpenRouter, or the OpenABCode Gateway. For example, `openabcode/gemini-3.1-flash-lite` is registered locally under the `openabcode` provider and routed by the gateway to Google's upstream provider.
 
@@ -229,6 +234,8 @@ Type `/` in the editor to trigger commands. [Extensions](#extensions) can regist
 | `/mcp` | Manage MCP servers: sign in, reconnect, enable or disable, and change exposure |
 | `/model` | Switch models |
 | `/route [on\|off\|status]` | Open the Route dashboard, or toggle/inspect task routing directly |
+| `/route strategy [hybrid\|classifier-only]` | Select how Route decides which family handles each task |
+| `/privacy [on\|off\|status]` | Choose whether routing data is shared with OpenABCode |
 | `/scoped-models` | Enable/disable models for Ctrl+P cycling |
 | `/settings` | Thinking level, theme, message delivery, transport |
 | `/resume` | Pick from previous sessions |
