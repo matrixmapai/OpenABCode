@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Hybrid Route no longer lets keyword and project-file heuristics pick a model family. Only the classifier decides; heuristics that disagree with the current family now trigger a re-classification instead of switching directly. The first routed prompt of a session is always classified, and routing records no longer use the `heuristic` method.
+
 ## [1.4.1] - 2026-12-10
 
 ### Changed

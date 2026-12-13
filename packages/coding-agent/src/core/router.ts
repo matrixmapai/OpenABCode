@@ -43,7 +43,11 @@ export interface RouteSignal {
 	recentContext?: string[];
 }
 
-/** How a routing decision was made: zero-cost heuristic, sticky reuse, or LLM classifier. */
+/**
+ * How a routing decision was made: sticky reuse or LLM classifier. "heuristic"
+ * is no longer produced (heuristics only trigger re-classification) and is kept
+ * for session entries written by older versions.
+ */
 export type RoutingMethod = "heuristic" | "sticky" | "classifier";
 
 export interface RoutingDecision {
@@ -54,7 +58,11 @@ export interface RoutingDecision {
 	strategy?: RouterStrategy;
 	/** How the provider choice was made. Pre-existing entries without this field were classifier-based. */
 	method?: RoutingMethod;
-	/** Heuristic signals that matched, for audit. Only present when method is "heuristic". */
+	/**
+	 * Heuristic signals, for audit. On classifier decisions: the signals that
+	 * disagreed with the sticky choice and triggered this re-classification.
+	 * On legacy "heuristic" decisions: the signals that decided.
+	 */
 	matchedSignals?: string[];
 	/** The model used for LLM classification. Absent for heuristic and sticky decisions. */
 	classifierModel?: { provider: string; id: string };
@@ -69,7 +77,7 @@ export const ROUTING_ENTRY_TYPE = "openabcode-routing";
 /** Session entry customType recording a manual override (veto) of a routing decision. */
 export const ROUTING_FEEDBACK_ENTRY_TYPE = "openabcode-routing-feedback";
 
-// --- Heuristic classifier (zero-cost fast path) ---
+// --- Heuristic signals (zero-cost re-classification trigger) ---
 
 /** Per-provider keyword lists that extend the built-in heuristic tables. */
 export type RouterHeuristicKeywords = Partial<Record<ProviderChoice, string[]>>;
@@ -260,9 +268,10 @@ export function filterProjectSignalFiles(entries: string[], config?: RouterConfi
 }
 
 /**
- * Zero-cost heuristic provider classification from prompt keywords, file
- * extensions, and project marker files. Returns undefined when no signal
- * matches or the top providers tie.
+ * Zero-cost heuristic provider guess from prompt keywords, file extensions,
+ * and project marker files. Returns undefined when no signal matches or the
+ * top providers tie. The session never routes on this result directly: it only
+ * uses a disagreement with the sticky choice to trigger the LLM classifier.
  *
  * When a config table is provided it fully replaces the corresponding built-in
  * default; when absent the built-in table is used. When `allowed` is provided,

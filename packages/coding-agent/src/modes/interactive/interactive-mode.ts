@@ -190,7 +190,7 @@ const ROUTE_DASHBOARD_SLOTS: readonly ProviderChoice[] = ["anthropic", "openai",
 const ROUTE_STRATEGY_OPTIONS: Record<RouterStrategy, { label: string; description: string }> = {
 	hybrid: {
 		label: "Hybrid",
-		description: "Heuristics first, reuse the previous family, classify when needed",
+		description: "Classify, reuse the previous family, re-classify when the task changes",
 	},
 	"classifier-only": {
 		label: "Classifier only",
