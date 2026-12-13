@@ -102,6 +102,20 @@ async function captureSimpleParams(
 	return (payload ?? mockState.lastParams) as CapturedParams;
 }
 
+/**
+ * z.ai model with reasoning_effort support. No catalog z.ai model currently
+ * advertises it (GLM-5.2 was retired), so derive one from GLM-5.3 to keep the
+ * effort mapping covered.
+ */
+function zaiEffortModel(): Model<"openai-completions"> {
+	const base = getModel("zai", "glm-5.3")!;
+	return {
+		...base,
+		thinkingLevelMap: { minimal: null, low: "high", medium: "high", high: "high", max: "max" },
+		compat: { ...base.compat, supportsReasoningEffort: true },
+	};
+}
+
 describe("openai-completions tool_choice", () => {
 	beforeEach(() => {
 		mockState.lastParams = undefined;
@@ -251,7 +265,7 @@ describe("openai-completions tool_choice", () => {
 	});
 
 	it("enables tool_stream for supported z.ai models with tools", async () => {
-		const model = getModel("zai", "glm-5.2")!;
+		const model = getModel("zai", "glm-5.3")!;
 		const tools: Tool[] = [
 			{
 				name: "ping",
@@ -288,28 +302,13 @@ describe("openai-completions tool_choice", () => {
 	});
 
 	it("stores z.ai tool_stream support in model compat metadata", () => {
-		expect(getModel("zai", "glm-5.2")?.compat?.zaiToolStream).toBe(true);
-		expect(getModel("zai", "glm-4.7")?.compat?.zaiToolStream).toBe(true);
-		expect(getModel("zai", "glm-4.7")?.compat?.zaiToolStream).toBe(true);
-		expect(getModel("zai", "glm-5-turbo")?.compat?.zaiToolStream).toBe(true);
+		expect(getModel("zai", "glm-5.3")?.compat?.zaiToolStream).toBe(true);
+		expect(getModel("zai", "glm-5.3-flash")?.compat?.zaiToolStream).toBe(true);
+		expect(getModel("zai", "glm-5.4")?.compat?.zaiToolStream).toBe(true);
 	});
 
-	it("stores z.ai GLM-5.2 effort metadata", () => {
-		for (const provider of ["zai", "zai-coding-cn"] as const) {
-			const model = getModel(provider, "glm-5.2")!;
-			expect(model.compat?.supportsReasoningEffort).toBe(true);
-			expect(model.thinkingLevelMap).toEqual({
-				minimal: null,
-				low: "high",
-				medium: "high",
-				high: "high",
-				max: "max",
-			});
-		}
-	});
-
-	it("maps z.ai GLM-5.2 thinking levels to reasoning_effort", async () => {
-		const model = getModel("zai", "glm-5.2")!;
+	it("maps z.ai effort-capable thinking levels to reasoning_effort", async () => {
+		const model = zaiEffortModel();
 		const cases = [
 			{ reasoning: "low", effort: "high" },
 			{ reasoning: "medium", effort: "high" },
@@ -347,12 +346,12 @@ describe("openai-completions tool_choice", () => {
 	});
 
 	it("preserves z.ai thinking when replaying reasoning_content", async () => {
-		const model = getModel("zai", "glm-5.2")!;
+		const model = getModel("zai", "glm-5.3")!;
 		const assistantMessage: AssistantMessage = {
 			role: "assistant",
 			api: "openai-completions",
 			provider: "zai",
-			model: "glm-5.2",
+			model: "glm-5.3",
 			content: [
 				{ type: "thinking", thinking: "prior reasoning", thinkingSignature: "reasoning_content" },
 				{ type: "toolCall", id: "call_1", name: "read", arguments: { path: "README.md" } },
@@ -406,8 +405,8 @@ describe("openai-completions tool_choice", () => {
 		expect(params.thinking).toEqual({ type: "enabled", clear_thinking: false });
 	});
 
-	it("omits z.ai GLM-5.2 reasoning_effort when thinking is off", async () => {
-		const model = getModel("zai", "glm-5.2")!;
+	it("omits z.ai reasoning_effort when thinking is off", async () => {
+		const model = zaiEffortModel();
 		let payload: unknown;
 
 		await streamSimple(
@@ -436,7 +435,7 @@ describe("openai-completions tool_choice", () => {
 
 	it("omits tool_stream for unsupported z.ai models", async () => {
 		// All catalog z.ai models now ship the flag, so disable it via compat override.
-		const baseModel = getModel("zai", "glm-5.2")!;
+		const baseModel = getModel("zai", "glm-5.3")!;
 		const model = {
 			...baseModel,
 			compat: {
@@ -480,7 +479,7 @@ describe("openai-completions tool_choice", () => {
 	});
 
 	it("respects explicit z.ai tool_stream compat override", async () => {
-		const { compat: baseCompat, ...baseModel } = getModel("zai", "glm-5.2")!;
+		const { compat: baseCompat, ...baseModel } = getModel("zai", "glm-5.3")!;
 		const model = {
 			...baseModel,
 			compat: {
@@ -524,7 +523,7 @@ describe("openai-completions tool_choice", () => {
 	});
 
 	it("omits tool_stream when no tools are provided", async () => {
-		const model = getModel("zai", "glm-5.2")!;
+		const model = getModel("zai", "glm-5.3")!;
 		let payload: unknown;
 
 		await streamSimple(
@@ -566,7 +565,7 @@ describe("openai-completions tool_choice", () => {
 			},
 		];
 
-		const model = getModel("zai", "glm-5.2")!;
+		const model = getModel("zai", "glm-5.3")!;
 		const response = await streamSimple(
 			model,
 			{

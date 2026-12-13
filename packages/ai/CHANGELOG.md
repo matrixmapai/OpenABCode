@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Refreshed provider and image model catalogs from upstream. Retired models include OpenAI `gpt-5`, `gpt-5-mini`, `gpt-5-nano`, `gpt-5-pro`, `o3` and `o3-pro`, and z.ai `glm-4.7`, `glm-5-turbo`, `glm-5.2` and the `-highspeed` variants; new models include OpenAI `gpt-6.3-astra` and the `-healthcare` variants.
+
 ## [1.4.1] - 2026-12-10
 
 ## [1.4.0] - 2026-12-10

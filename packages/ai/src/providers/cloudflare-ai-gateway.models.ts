@@ -721,6 +721,23 @@ export const CLOUDFLARE_AI_GATEWAY_MODELS = {
 		contextWindow: 1050000,
 		maxTokens: 128000,
 	} satisfies Model<"openai-responses">,
+	"gpt-6.3-astra": {
+		id: "gpt-6.3-astra",
+		name: "GPT-6.3 Astra",
+		api: "openai-responses",
+		provider: "cloudflare-ai-gateway",
+		baseUrl: "https://gateway.ai.cloudflare.com/v1/{CLOUDFLARE_ACCOUNT_ID}/{CLOUDFLARE_GATEWAY_ID}/openai",
+		reasoning: true,
+		input: ["text", "image"],
+		cost: {
+			input: 8,
+			output: 40,
+			cacheRead: 0.4,
+			cacheWrite: 10,
+		},
+		contextWindow: 1050000,
+		maxTokens: 128000,
+	} satisfies Model<"openai-responses">,
 	"o3": {
 		id: "o3",
 		name: "o3",
