@@ -379,7 +379,8 @@ ${chalk.bold("Environment Variables:")}
   ${ENV_SESSION_DIR.padEnd(32)} - Session storage directory (overridden by --session-dir)
   OPENABCODE_PACKAGE_DIR                   - Override package directory (for Nix/Guix store paths)
   OPENABCODE_OFFLINE                       - Disable startup network operations when set to 1/true/yes
-  OPENABCODE_TELEMETRY                     - Override install telemetry when set to 1/true/yes or 0/false/no
+  OPENABCODE_TELEMETRY                     - Override install telemetry when set to 1/true/yes or 0/false/no;
+                                             0/false/no also turns off routing data sharing (see /privacy)
   OPENABCODE_SHARE_VIEWER_URL              - Optional viewer base URL for /share links (default: none, gist link only)
 
 ${chalk.bold("Built-in Tool Names:")}

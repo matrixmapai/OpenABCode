@@ -272,6 +272,20 @@ export function filterProjectSignalFiles(entries: string[], config?: RouterConfi
 }
 
 /**
+ * The built-in project marker file names (package.json, Dockerfile, ...) present in `entries`,
+ * without directory prefixes. Unlike the classifier input this never includes other file names or
+ * user-configured markers, so it is safe to report as routing improvement data.
+ */
+export function builtInProjectMarkerNames(entries: readonly string[]): string[] {
+	const names = new Set<string>();
+	for (const entry of entries) {
+		const base = entry.toLowerCase().split("/").pop() ?? "";
+		if (HEURISTIC_PROJECT_MARKERS[base]) names.add(base);
+	}
+	return [...names].sort();
+}
+
+/**
  * Zero-cost heuristic provider guess from prompt keywords, file extensions,
  * and project marker files. Returns undefined when no signal matches or the
  * top providers tie. The session never routes on this result directly: it only

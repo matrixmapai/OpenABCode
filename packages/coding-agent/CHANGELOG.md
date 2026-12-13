@@ -4,6 +4,8 @@
 
 ### Added
 
+- Routing improvement data: for Route decisions that go through the OpenABCode Gateway, the CLI now reports the prompt being routed (first 2,000 characters, common credential formats removed), short excerpts of the two preceding prompts, the names of built-in project marker files, the routing decision, and a manual model switch right afterwards. File contents (including `@file` attachments and expanded skills), tool output and model responses are never sent; decisions made only with your own provider keys are never reported. Nothing is sent until a notice has been shown in interactive mode. See [Routing Improvement Data](docs/usage.md#routing-improvement-data) and the [privacy policy](https://openabcode.com/privacy).
+- `/privacy [on|off|status]` to turn routing data sharing off or on. `OPENABCODE_TELEMETRY=0`, `DO_NOT_TRACK=1` and offline mode also turn it off. The choice is the global `router.shareRoutingData` setting; project settings cannot change it.
 - `/route on` now sends one real request to the classifier model before enabling Route. If the classifier fails (invalid credentials, provider error, or no usable answer), the error is shown and Route is not enabled.
 - `route_classifier_failed` session event, emitted when Route mode could not classify a prompt.
 

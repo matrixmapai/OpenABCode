@@ -362,6 +362,8 @@ OpenABCode has two separate startup features:
 
 Use `--offline` or `OPENABCODE_OFFLINE=1` to disable all startup network operations described here, including update checks, package update checks, and install/update telemetry.
 
+Separately, Route decisions that go through the OpenABCode Gateway share **routing improvement data** with OpenABCode: the prompt being routed (first 2,000 characters, common credential formats removed), short excerpts of your two previous prompts, names of project marker files, and the routing decision. File contents, tool output and model responses are never included, and nothing is sent before a notice has been shown. Turn it off with `/privacy off`, `OPENABCODE_TELEMETRY=0` or `DO_NOT_TRACK=1`. See [docs/usage.md#routing-improvement-data](docs/usage.md#routing-improvement-data).
+
 ---
 
 ## Context Files
@@ -729,7 +731,7 @@ openabcode --thinking high "Solve this complex problem"
 | `OPENABCODE_PACKAGE_DIR` | Override package directory (useful for Nix/Guix where store paths tokenize poorly) |
 | `OPENABCODE_OFFLINE` | Disable startup network operations, including update checks, package update checks, and install/update telemetry |
 | `OPENABCODE_SKIP_VERSION_CHECK` | Skip the version update check at startup. This prevents the `openabcode.com` latest-version request |
-| `OPENABCODE_TELEMETRY` | Override install/update telemetry and provider attribution headers. Use `1`/`true`/`yes` to enable or `0`/`false`/`no` to disable. This does not disable update checks |
+| `OPENABCODE_TELEMETRY` | Override install/update telemetry and provider attribution headers. Use `1`/`true`/`yes` to enable or `0`/`false`/`no` to disable. `0`/`false`/`no` also turns off routing data sharing. This does not disable update checks |
 | `OPENABCODE_CACHE_RETENTION` | Set to `long` for extended prompt cache (Anthropic: 1h, OpenAI: 24h) |
 | `VISUAL`, `EDITOR` | Fallback external editor for Ctrl+G when `externalEditor` is unset; defaults to Notepad on Windows and `nano` elsewhere |
 
