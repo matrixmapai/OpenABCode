@@ -2,7 +2,12 @@ name: Rebuild Docs Site
 
 # openabcode.com/docs is rendered from packages/coding-agent/docs when the private
 # matrixmapai/openabcode-site repository builds. Its CI does not run when this repository
-# changes, so trigger a production rebuild of the site whenever the docs change on main.
+# changes, so:
+#   - push to main / manual run -> production rebuild of the site with the docs on main
+#   - pull request that changes the docs -> preview of the site built with the PR's docs at
+#     https://docs-pr-<number>.openabcode-site.pages.dev/docs/, linked in a PR comment.
+#     Only for pull requests from branches of this repository: secrets are not available to
+#     pull requests from forks.
 #
 # Requires the SITE_DOCS_DEPLOY_TOKEN secret: a fine-grained personal access token limited to
 # matrixmapai/openabcode-site with only the "Actions: Read and write" repository permission.
@@ -12,17 +17,21 @@ on:
     branches: [main]
     paths:
       - packages/coding-agent/docs/**
+  pull_request:
+    paths:
+      - packages/coding-agent/docs/**
   workflow_dispatch:
 
 permissions: {}
 
 concurrency:
-  # The site always builds the latest main, so a newer push makes a pending trigger redundant.
-  group: rebuild-docs-site
+  # The site builds the latest docs of main (or of the PR), so a newer run makes a pending one redundant.
+  group: rebuild-docs-site-${{ github.event.pull_request.number || 'main' }}
   cancel-in-progress: true
 
 jobs:
-  trigger:
+  production:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -37,3 +46,57 @@ jobs:
           fi
           gh workflow run ci.yml --repo matrixmapai/openabcode-site --ref main
           echo "Triggered openabcode-site CI on main for docs at ${GITHUB_SHA::12}" >> "$GITHUB_STEP_SUMMARY"
+
+  preview:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      pull-requests: write # the preview link comment
+    steps:
+      - name: Build and deploy the docs preview
+        id: preview
+        env:
+          GH_TOKEN: ${{ secrets.SITE_DOCS_DEPLOY_TOKEN }}
+          DOCS_REF: ${{ github.event.pull_request.head.sha }}
+          PREVIEW_BRANCH: docs-pr-${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN}" ]; then
+            echo "::error::SITE_DOCS_DEPLOY_TOKEN is not set; no docs preview was built"
+            exit 1
+          fi
+          out=$(gh workflow run ci.yml --repo matrixmapai/openabcode-site --ref main \
+            -f docs_ref="$DOCS_REF" -f preview_branch="$PREVIEW_BRANCH" 2>&1)
+          echo "$out"
+          run_id=$(printf '%s\n' "$out" | grep -oE 'actions/runs/[0-9]+' | tail -1 | cut -d/ -f3 || true)
+          if [ -z "$run_id" ]; then
+            echo "::error::Could not determine the openabcode-site run that builds the preview"
+            exit 1
+          fi
+          # Fails this job when the site build or deploy fails.
+          gh run watch "$run_id" --repo matrixmapai/openabcode-site --exit-status --interval 15 > /dev/null
+          url="https://${PREVIEW_BRANCH}.openabcode-site.pages.dev/docs/"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "### Docs preview: $url" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Link the preview in the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PREVIEW_URL: ${{ steps.preview.outputs.url }}
+          DOCS_REF: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          marker='<!-- docs-preview -->'
+          body="${marker}
+          Docs preview for ${DOCS_REF::12}: ${PREVIEW_URL}
+
+          Updated automatically when this pull request changes packages/coding-agent/docs."
+          comment_id=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" --paginate \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"${marker}\"))) | .id" | head -1)
+          if [ -n "$comment_id" ]; then
+            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${comment_id}" -f body="$body" > /dev/null
+          else
+            gh api --method POST "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" -f body="$body" > /dev/null
+          fi
