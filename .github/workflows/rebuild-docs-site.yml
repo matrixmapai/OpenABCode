@@ -1,0 +1,39 @@
+name: Rebuild Docs Site
+
+# openabcode.com/docs is rendered from packages/coding-agent/docs when the private
+# matrixmapai/openabcode-site repository builds. Its CI does not run when this repository
+# changes, so trigger a production rebuild of the site whenever the docs change on main.
+#
+# Requires the SITE_DOCS_DEPLOY_TOKEN secret: a fine-grained personal access token limited to
+# matrixmapai/openabcode-site with only the "Actions: Read and write" repository permission.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - packages/coding-agent/docs/**
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  # The site always builds the latest main, so a newer push makes a pending trigger redundant.
+  group: rebuild-docs-site
+  cancel-in-progress: true
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Trigger openabcode-site production build
+        env:
+          GH_TOKEN: ${{ secrets.SITE_DOCS_DEPLOY_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN}" ]; then
+            echo "::error::SITE_DOCS_DEPLOY_TOKEN is not set; openabcode.com/docs was not rebuilt"
+            exit 1
+          fi
+          gh workflow run ci.yml --repo matrixmapai/openabcode-site --ref main
+          echo "Triggered openabcode-site CI on main for docs at ${GITHUB_SHA::12}" >> "$GITHUB_STEP_SUMMARY"
