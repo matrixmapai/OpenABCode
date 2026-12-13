@@ -5,6 +5,7 @@ import {
 	getLatestPiRelease,
 	getLatestPiVersion,
 	isNewerPackageVersion,
+	requireLatestPiRelease,
 } from "../src/utils/version-check.ts";
 
 const originalSkipVersionCheck = process.env.OPENABCODE_SKIP_VERSION_CHECK;
@@ -86,6 +87,104 @@ describe("version checks", () => {
 		vi.stubGlobal("fetch", fetchMock);
 
 		await expect(getLatestPiVersion("1.2.3")).resolves.toBeUndefined();
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	describe("when the OpenABCode site cannot answer", () => {
+		const NPM_URL = "https://registry.npmjs.org/@openabcode%2fcoding-agent/latest";
+		const siteDown =
+			(status = 404) =>
+			(url: string | URL | Request) =>
+				String(url).startsWith("https://openabcode.com/")
+					? new Response("Not Found", { status })
+					: Response.json({ name: "@openabcode/coding-agent", version: "1.6.1" });
+
+		it("falls back to the npm registry for the same package", async () => {
+			const fetchMock = vi.fn(async (url: string | URL | Request) => siteDown()(url));
+			vi.stubGlobal("fetch", fetchMock);
+
+			await expect(requireLatestPiRelease("1.6.0")).resolves.toEqual({
+				version: "1.6.1",
+				packageName: "@openabcode/coding-agent",
+			});
+			expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+				"https://openabcode.com/api/latest-version",
+				NPM_URL,
+			]);
+			expect(fetchMock).toHaveBeenLastCalledWith(
+				NPM_URL,
+				expect.objectContaining({ headers: expect.objectContaining({ accept: "application/json" }) }),
+			);
+		});
+
+		it("falls back when the site is unreachable or returns no version", async () => {
+			vi.stubGlobal(
+				"fetch",
+				vi.fn(async (url: string | URL | Request) => {
+					if (String(url).startsWith("https://openabcode.com/")) throw new Error("connect ECONNREFUSED");
+					return Response.json({ version: "1.6.1" });
+				}),
+			);
+			await expect(requireLatestPiRelease("1.6.0")).resolves.toMatchObject({ version: "1.6.1" });
+
+			vi.stubGlobal(
+				"fetch",
+				vi.fn(async (url: string | URL | Request) =>
+					String(url).startsWith("https://openabcode.com/")
+						? Response.json({})
+						: Response.json({ version: "1.6.2" }),
+				),
+			);
+			await expect(requireLatestPiRelease("1.6.0")).resolves.toMatchObject({ version: "1.6.2" });
+		});
+
+		it("does not touch the registry when the site answers", async () => {
+			const fetchMock = vi.fn(async () => Response.json({ version: "1.7.0" }));
+			vi.stubGlobal("fetch", fetchMock);
+			await expect(requireLatestPiRelease("1.6.0")).resolves.toEqual({ version: "1.7.0" });
+			expect(fetchMock).toHaveBeenCalledOnce();
+		});
+
+		it("names every source that failed", async () => {
+			vi.stubGlobal(
+				"fetch",
+				vi.fn(
+					async (url: string | URL | Request) =>
+						new Response("", { status: String(url).includes("npmjs") ? 503 : 404 }),
+				),
+			);
+			await expect(requireLatestPiRelease("1.6.0")).rejects.toThrow(
+				"openabcode.com: HTTP 404; npm registry: HTTP 503",
+			);
+		});
+
+		it("is used by the startup check too, and stays silent when everything fails", async () => {
+			vi.stubGlobal(
+				"fetch",
+				vi.fn(async (url: string | URL | Request) => siteDown()(url)),
+			);
+			await expect(checkForNewPiVersion("1.6.0")).resolves.toMatchObject({ version: "1.6.1" });
+
+			vi.stubGlobal(
+				"fetch",
+				vi.fn(async () => new Response("", { status: 500 })),
+			);
+			await expect(getLatestPiRelease("1.6.0")).resolves.toBeUndefined();
+			await expect(checkForNewPiVersion("1.6.0")).resolves.toBeUndefined();
+		});
+	});
+
+	it("an explicit update ignores OPENABCODE_SKIP_VERSION_CHECK but not offline mode", async () => {
+		const fetchMock = vi.fn(async () => Response.json({ version: "1.7.0" }));
+		vi.stubGlobal("fetch", fetchMock);
+
+		process.env.OPENABCODE_SKIP_VERSION_CHECK = "1";
+		await expect(getLatestPiRelease("1.6.0")).resolves.toBeUndefined();
+		await expect(requireLatestPiRelease("1.6.0")).resolves.toEqual({ version: "1.7.0" });
+
+		process.env.OPENABCODE_OFFLINE = "1";
+		fetchMock.mockClear();
+		await expect(requireLatestPiRelease("1.6.0")).rejects.toThrow("offline mode is on");
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 });
