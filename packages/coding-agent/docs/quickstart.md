@@ -1,3 +1,7 @@
+<!--
+seo-title: OpenABCode Quickstart: Install and Run Your First Session
+seo-description: Install OpenABCode with curl, npm, bun or Homebrew, sign in to a provider or the OpenABCode Gateway, and run your first AI coding session.
+-->
 # Quickstart
 
 This page gets you from install to a useful first openabcode session.

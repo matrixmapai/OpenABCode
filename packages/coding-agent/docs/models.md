@@ -1,3 +1,7 @@
+<!--
+seo-title: OpenABCode Custom Models: Ollama, vLLM, LM Studio and Proxies
+seo-description: Add custom providers and models to OpenABCode in models.json: Ollama, vLLM, LM Studio, OpenAI-compatible proxies and overrides of built-in providers.
+-->
 # Custom Models
 
 Add custom providers and models (Ollama, vLLM, LM Studio, proxies) via `~/.openabcode/agent/models.json`.

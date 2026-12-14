@@ -1,3 +1,7 @@
+<!--
+seo-title: Using OpenABCode: Route Mode, Slash Commands and Sessions
+seo-description: Day-to-day OpenABCode usage: Route mode and its strategies, slash commands, message queue, sessions, context files, exporting and the CLI reference.
+-->
 # Using OpenABCode
 
 This page collects day-to-day usage details that do not fit on the quickstart page.

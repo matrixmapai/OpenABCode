@@ -1,3 +1,7 @@
+<!--
+seo-title: OpenABCode Providers: Claude, ChatGPT, Gemini, API Keys and Subscriptions
+seo-description: Connect OpenABCode to Claude, ChatGPT, Gemini and more with subscriptions (OAuth), API keys or cloud providers like Bedrock and Vertex AI.
+-->
 # Providers
 
 OpenABCode supports subscription-based providers via OAuth and API key providers via environment variables or auth file. For each provider, openabcode knows all available models. The list is updated with every openabcode release.

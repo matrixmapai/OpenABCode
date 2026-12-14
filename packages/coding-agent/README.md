@@ -11,7 +11,7 @@
 
 ---
 
-**OpenABCode** is a coding agent that dynamically routes development tasks to the best-fit model:
+**OpenABCode** is an open-source AI coding agent for the terminal that routes each task to the best-fit model, so you get better code at a lower cost than sending everything to one model:
 
 - Google ecosystem development tasks are routed to Gemini.
 - Code review and testing are routed to ChatGPT.
