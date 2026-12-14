@@ -17,6 +17,8 @@ on:
     branches: [main]
     paths:
       - packages/coding-agent/docs/**
+      # The site's structured data shows the CLI version (softwareVersion), so a release rebuilds it too.
+      - packages/coding-agent/package.json
   pull_request:
     paths:
       - packages/coding-agent/docs/**
