@@ -1,3 +1,7 @@
+<!--
+seo-title: OpenABCode Settings: Models, Route, Privacy and Project Overrides
+seo-description: Every OpenABCode setting in settings.json: default model and thinking, Route, routing data sharing, compaction, retries, project trust and overrides.
+-->
 # Settings
 
 OpenABCode uses JSON settings files with project settings overriding global settings.

@@ -1,7 +1,8 @@
 {
 	"name": "@openabcode/coding-agent",
 	"version": "1.6.1",
-	"description": "Coding agent CLI with read, bash, edit, write tools and session management",
+	"description": "Open-source AI coding agent for the terminal that routes each task to the best model: Claude, ChatGPT or Gemini",
+	"homepage": "https://openabcode.com",
 	"type": "module",
 	"piConfig": {
 		"name": "openabcode",
@@ -84,10 +85,18 @@
 	},
 	"keywords": [
 		"coding-agent",
+		"ai-coding",
+		"llm-router",
+		"routing",
+		"claude",
+		"chatgpt",
+		"openai",
+		"gemini",
 		"ai",
 		"llm",
 		"cli",
 		"tui",
+		"terminal",
 		"agent"
 	],
 	"author": "OpenABCode Team",

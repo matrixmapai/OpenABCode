@@ -1,7 +1,8 @@
 {
 	"name": "@openabcode/ai",
 	"version": "1.6.1",
-	"description": "Unified LLM API with automatic model discovery and provider configuration",
+	"description": "Unified LLM API for OpenAI, Anthropic, Google and more, with automatic model discovery, used by the OpenABCode coding agent",
+	"homepage": "https://openabcode.com",
 	"type": "module",
 	"main": "./dist/index.js",
 	"types": "./dist/index.d.ts",
@@ -68,10 +69,13 @@
 	"keywords": [
 		"ai",
 		"llm",
+		"llm-router",
 		"openai",
 		"anthropic",
+		"claude",
 		"gemini",
 		"bedrock",
+		"vertex-ai",
 		"unified",
 		"api"
 	],

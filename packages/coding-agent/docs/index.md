@@ -1,3 +1,7 @@
+<!--
+seo-title: OpenABCode Docs: AI Coding Agent That Routes Tasks to the Best Model
+seo-description: OpenABCode is an AI coding agent for the terminal that sends each task to the best-fit model: Gemini, ChatGPT or Claude. Install it and start in minutes.
+-->
 # Overview
 
 **OpenABCode** is a coding agent that dynamically routes tasks to the best-fit models:
