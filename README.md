@@ -27,6 +27,8 @@ To learn more about OpenABCode:
 * [Visit openabcode.com](https://openabcode.com), the project website
 * [Read the documentation](https://openabcode.com/docs)
 
+OpenABCode is created and maintained by **Yuanrui Liang** ([About](https://openabcode.com/about/)).
+
 ## Quick Start
 
 Install with the hosted installer:
@@ -156,6 +158,6 @@ We treat npm dependency changes as reviewed code changes.
 
 ## License
 
-AGPL-3.0
+Copyright (C) 2026 Yuanrui Liang and OpenABCode contributors. Licensed under AGPL-3.0.
 
 Portions derived from [Pi](https://github.com/earendil-works/pi) remain licensed under the MIT License. See [NOTICE](NOTICE) for attribution.

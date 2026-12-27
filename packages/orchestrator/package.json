@@ -27,7 +27,7 @@
 		"openabcode",
 		"orchestrator"
 	],
-	"author": "OpenABCode Team",
+	"author": "Yuanrui Liang (https://openabcode.com/about/)",
 	"license": "AGPL-3.0",
 	"repository": {
 		"type": "git",

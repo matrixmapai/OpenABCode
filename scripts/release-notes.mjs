@@ -9,6 +9,7 @@ const DEFAULT_REPO = "matrixmapai/openabcode";
 const DEFAULT_BASE_PATH = "packages/coding-agent";
 const DEFAULT_CHANGELOG = "packages/coding-agent/CHANGELOG.md";
 const DEFAULT_FIX_SINCE_TAG = "v0.74.0";
+const RELEASE_NOTES_FOOTER = "---\n\nOpenABCode is created and maintained by Yuanrui Liang ([About](https://openabcode.com/about/)).\n";
 const LEGACY_REPO_RE = /^https:\/\/github\.com\/(?:badlogic|earendil-works)\/pi-mono(?=\/|$)/;
 const URL_SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i;
 const INLINE_MARKDOWN_LINK_RE = /(!?\[[^\]\n]+\]\()([^\s)]+)((?:\s+[^)]*)?\))/g;
@@ -262,7 +263,7 @@ function extractReleaseNotes(options) {
 	const section = extractChangelogSection(changelog, version);
 	const rawNotes = section ? `${section}\n` : `Release ${version}\n`;
 	const { markdown } = normalizeReleaseNoteLinks(rawNotes, { basePath: options.basePath, repo: options.repo, tag });
-	writeOutput(markdown, options.out);
+	writeOutput(`${markdown}\n${RELEASE_NOTES_FOOTER}`, options.out);
 }
 
 function listGithubReleases(repo) {

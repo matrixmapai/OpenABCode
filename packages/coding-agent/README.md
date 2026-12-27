@@ -750,7 +750,9 @@ See [CONTRIBUTING.md](../../CONTRIBUTING.md) for guidelines and [docs/developmen
 
 ## License
 
-AGPL-3.0
+Created and maintained by Yuanrui Liang ([About](https://openabcode.com/about/)).
+
+Copyright (C) 2026 Yuanrui Liang and OpenABCode contributors. Licensed under AGPL-3.0.
 
 ## See Also
 
