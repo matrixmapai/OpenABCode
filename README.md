@@ -27,8 +27,6 @@ To learn more about OpenABCode:
 * [Visit openabcode.com](https://openabcode.com), the project website
 * [Read the documentation](https://openabcode.com/docs)
 
-OpenABCode is created and maintained by **Yuanrui Liang** ([About](https://openabcode.com/about/)).
-
 ## Quick Start
 
 Install with the hosted installer:
@@ -155,6 +153,10 @@ We treat npm dependency changes as reviewed code changes.
 - Local release installs, documented npm installs, and `openabcode update --self` use `--ignore-scripts` where supported.
 - CI installs with `npm ci --ignore-scripts`, and a scheduled GitHub workflow runs `npm audit --omit=dev` plus `npm audit signatures --omit=dev`.
 - Shrinkwrap generation has an explicit allowlist for dependency lifecycle scripts; new lifecycle-script deps fail checks until reviewed.
+
+## Project Maintainer
+
+OpenABCode is created and maintained by **Yuanrui Liang**.
 
 ## License
 
