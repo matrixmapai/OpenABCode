@@ -4,40 +4,6 @@
 import type { Model } from "../types.ts";
 
 export const GROQ_MODELS = {
-	"llama-3.1-8b-instant": {
-		id: "llama-3.1-8b-instant",
-		name: "Llama 3.1 8B",
-		api: "openai-completions",
-		provider: "groq",
-		baseUrl: "https://api.groq.com/openai/v1",
-		reasoning: false,
-		input: ["text"],
-		cost: {
-			input: 0.05,
-			output: 0.08,
-			cacheRead: 0,
-			cacheWrite: 0,
-		},
-		contextWindow: 131072,
-		maxTokens: 131072,
-	} satisfies Model<"openai-completions">,
-	"llama-3.3-70b-versatile": {
-		id: "llama-3.3-70b-versatile",
-		name: "Llama 3.3 70B",
-		api: "openai-completions",
-		provider: "groq",
-		baseUrl: "https://api.groq.com/openai/v1",
-		reasoning: false,
-		input: ["text"],
-		cost: {
-			input: 0.59,
-			output: 0.79,
-			cacheRead: 0,
-			cacheWrite: 0,
-		},
-		contextWindow: 131072,
-		maxTokens: 32768,
-	} satisfies Model<"openai-completions">,
 	"openai/gpt-oss-120b": {
 		id: "openai/gpt-oss-120b",
 		name: "GPT OSS 120B",
