@@ -42,7 +42,7 @@
 		"transport",
 		"state-management"
 	],
-	"author": "OpenABCode Team",
+	"author": "Yuanrui Liang (https://openabcode.com/about/)",
 	"license": "AGPL-3.0",
 	"repository": {
 		"type": "git",
